@@ -109,7 +109,7 @@ def appimage(folder, runtime, out):
         f.write('#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/%s" "$@"\n' % NAME)
     os.chmod(os.path.join(folder, 'AppRun'), 0o755)
     with open(os.path.join(folder, NAME + '.desktop'), 'w', newline='\n') as f:
-        f.write('[Desktop Entry]\nType=Application\nName=reDuckburg\nComment=Donald Duck: Quack Attack, from your own disc\nExec=%s\nIcon=%s\nCategories=Game;\nTerminal=false\nActions=setup;\n\n[Desktop Action setup]\nName=Setup\nExec=%s --setup\n' % (NAME, NAME, NAME))
+        f.write('[Desktop Entry]\nType=Application\nName=reDuckburg\nComment=Donald Duck: Quack Attack (Goin\' Quackers in America), from your own disc\nExec=%s\nIcon=%s\nCategories=Game;\nTerminal=false\nActions=setup;\n\n[Desktop Action setup]\nName=Setup\nExec=%s --setup\n' % (NAME, NAME, NAME))
     files = folder + '.sqfs'
     run('mksquashfs', folder, files, '-root-owned', '-noappend', '-comp', 'zstd', '-Xcompression-level', '19', '-b', '1M', '-no-xattrs', '-quiet', '-no-progress')
     with open(out, 'wb') as f:

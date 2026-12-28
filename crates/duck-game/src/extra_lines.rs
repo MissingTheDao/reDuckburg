@@ -4,6 +4,7 @@
 //! player is on one of them, or on our page, the game hears no key: it stands in its menu and knows nothing of it. The host asks here
 //! before it makes a step and before it records one, so plays have no trace of it either.
 
+pub mod plates;
 mod words;
 
 use crate::own_saves::Sign;
@@ -29,10 +30,12 @@ const OPTIONS: [i32; 4] = [115, 116, 117, 114];
 /// Where the first and the last line of the options stand, with ours. The game has four in the same room.
 const OPTIONS_FROM_TO: [f32; 2] = [200.0, 800.0];
 
-/// The game's own sound for its cursor, which every level has.
+/// The game's own sound for its cursor. Every level has it, but not the map: see [`crate::sounds::LevelSounds::add`].
+pub const CURSOR_SOUND: SoundId = SoundId(0x2d_0000);
+
 pub const CURSOR: VoiceCommand = VoiceCommand::Start {
     voice: OWN_VOICE,
-    sound: SoundId(0x2d_0000),
+    sound: CURSOR_SOUND,
     params: VoiceParams { pitch: Fixed::ONE, volume: 127, place: Sounds::Flat { pan: 64 }, range: None },
     priority: 0,
 };
@@ -108,14 +111,33 @@ pub struct ExtraLines {
     before: Buttons,
     /// Held as the player went back to the game, until it is let go of.
     hidden: StepInput,
-    /// Steps for which left or right is held.
-    held: u32,
+    repeat: Repeat,
     /// As the host said it last.
     menu: Known,
     /// The page of the game that was there at the last step.
     open: Option<Extra>,
     /// The page has just opened, and nobody knows yet where its cursor stands.
     is_new: bool,
+}
+
+/// Steps for which left or right is held.
+#[derive(Clone, Debug, Default)]
+struct Repeat(u32);
+
+impl Repeat {
+    /// To the right or to the left, again and again while it is held. Taking a line goes to the right.
+    fn change(&mut self, now: Buttons, new: Buttons, moved: bool) -> Option<bool> {
+        const PATIENCE: u32 = 24;
+        const APART: u32 = 6;
+        let is_held = now.left != now.right && !moved;
+        self.0 = if is_held { self.0 + 1 } else { 0 };
+        let again = is_held && self.0 > PATIENCE && (self.0 - PATIENCE) % APART == 0;
+        match () {
+            _ if new.right || new.takes || again && now.right => Some(true),
+            _ if new.left || again => Some(false),
+            _ => None,
+        }
+    }
 }
 
 /// [`OwnMenu`], kept for the picture.
@@ -215,7 +237,7 @@ impl ExtraLines {
                 let to = (row + usize::from(new.down)).min(count - 1).saturating_sub(usize::from(new.up));
                 self.at = At::Page { row: to, top: top.clamp((to + 1).saturating_sub(ROWS), to) };
                 heard.moved = to != row;
-                heard.wish = self.change(now, new, to != row).map(|more| MenuWish::Change { row: self.menu.rows[to].0, more });
+                heard.wish = self.repeat.change(now, new, to != row).map(|more| MenuWish::Change { row: self.menu.rows[to].0, more });
             }
         }
         if was == At::Game && self.at == At::Game {
@@ -229,20 +251,6 @@ impl ExtraLines {
         heard
     }
 
-    /// To the right or to the left, again and again while it is held. Taking a line goes to the right.
-    fn change(&mut self, now: Buttons, new: Buttons, moved: bool) -> Option<bool> {
-        const PATIENCE: u32 = 24;
-        const APART: u32 = 6;
-        let is_held = now.left != now.right && !moved;
-        self.held = if is_held { self.held + 1 } else { 0 };
-        let again = is_held && self.held > PATIENCE && (self.held - PATIENCE) % APART == 0;
-        match () {
-            _ if new.right || new.takes || again && now.right => Some(true),
-            _ if new.left || again => Some(false),
-            _ => None,
-        }
-    }
-
     /// For a picture: what stands in the place of the game's lines, and our own.
     pub fn shown(&self, world: &World) -> Option<(Vec<(usize, Exchanged)>, Vec<OwnLine>)> {
         let page = Page::find(world, &self.menu)?;
@@ -250,7 +258,7 @@ impl ExtraLines {
         let gone = page.lines.iter().map(|i| (*i, Exchanged { text: vec![], part: 1.0, letters_before: 0 })).collect();
         let of_the_game: Vec<&Line> = page.lines.iter().map(|i| &world.effects.lines[*i]).collect();
         if let (At::Page { row, top }, Extra::More) = (self.at, page.extra) {
-            return Some((gone, own_page(words, &self.menu.rows, row, top, of_the_game[0])));
+            return Some((gone, own_page(words, words.more, &self.menu.rows, row, top, of_the_game[0])));
         }
         // The page may have opened in the last step.
         let is_ours = self.at == At::Line(page.extra) || self.begins(&page, world);
@@ -325,7 +333,7 @@ fn width(text: &str) -> f32 {
 }
 
 /// `like`: a line of the game, for how clear it is and how large its letters are.
-fn own_page(words: &words::Words, rows: &[(MenuRow, MenuValue)], row: usize, top: usize, like: &Line) -> Vec<OwnLine> {
+fn own_page(words: &words::Words, title: &str, rows: &[(MenuRow, MenuValue)], row: usize, top: usize, like: &Line) -> Vec<OwnLine> {
     const LEFT: f32 = 45.0;
     const RIGHT: f32 = 965.0;
     const TITLE: f32 = 130.0;
@@ -343,7 +351,7 @@ fn own_page(words: &words::Words, rows: &[(MenuRow, MenuValue)], row: usize, top
     let widest = most(&mut words.values().into_iter().map(|v| width(&format!("( {v} )"))).chain([with_pictures]));
     let part = ((RIGHT - LEFT) / ((longest + 1.0 + widest) * like.letter_width())).min(0.8);
     let letter = like.letter_width() * part;
-    let mut all = vec![OwnLine { line: at(like.place[0], TITLE, 1.0), text: centered(words.more), places: vec![] }];
+    let mut all = vec![OwnLine { line: at(like.place[0], TITLE, 1.0), text: centered(title), places: vec![] }];
     for (i, (what, now)) in rows.iter().enumerate().skip(top).take(ROWS) {
         let y = FIRST + APART * (i - top) as f32;
         let (sways, color) = if i == row { (true, Color::Yellow) } else { (false, Color::Blue) };

@@ -8,7 +8,7 @@ use crate::ai::variables::Variable;
 use crate::parts::Occasion;
 use crate::random::Random;
 use crate::scene::SceneNode;
-use crate::session::{Destination, Session};
+use crate::session::{Departure, Destination, Session};
 use crate::sound::{Dice, Slider};
 use crate::steps::Game;
 use crate::transform::Transform;
@@ -98,6 +98,16 @@ impl World {
     /// and the answer is no.
     pub fn go_on(&mut self) -> bool {
         self.session.underway.whole.clone().is_some_and(|whole| self.restore_progress(&whole))
+    }
+
+    /// The level is to be left after this step, for another one: with what was reached, or with what a kept game brought.
+    pub fn wish_to_leave(&mut self, to: Destination, keeps_progress: bool) {
+        if std::mem::take(&mut self.session.begins_anew) {
+            self.forget_everything();
+        }
+        self.session.departure = Some(Departure { to, keeps_progress });
+        // The last wish counts, see `World::end_after_step`.
+        self.play.begins_again = false;
     }
 
     /// The player leaves this level. The world is of no use after that and can be dropped before the next one is read.

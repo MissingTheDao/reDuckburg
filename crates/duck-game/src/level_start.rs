@@ -2,6 +2,7 @@
 
 use crate::animations::Tables;
 use crate::figures::fill_limb_pool;
+use crate::sounds::bank_file;
 use crate::stage::Shot;
 use duck_formats::bytes;
 use duck_formats::description::{section, Description, Value};
@@ -148,8 +149,25 @@ pub fn loaded_banks(settings: &Description) -> BTreeSet<u32> {
     values.filter_map(number).collect()
 }
 
+/// The large files that a level and, if it is wanted, the picture before it are made of, in the order in which they are read. Not the single
+/// streams of its sounds: only its events know them. What is not there is left out.
+pub fn files_of(folder: &Path, level: &str, with_picture: bool) -> Vec<PathBuf> {
+    let own = |end: &str| format!("World/Levels/{level}/{level}.{end}");
+    let banks = |path: &str| read_from(folder, path).ok().and_then(|data| Some(loaded_banks(&Description::parse(&data).ok()?))).unwrap_or_default();
+    let banks: BTreeSet<_> = banks("Game.dsb").into_iter().chain(banks(&own("dsb"))).collect();
+    let picture = with_picture.then_some("Vignette.cnt");
+    let shared = picture.into_iter().chain(["World/Levels/Fix.sna", "World/Levels/LEVELS0.DAT"]).map(String::from);
+    let names = shared.chain(["sna", "gpt", "snd"].map(own)).chain(banks.into_iter().map(bank_file));
+    names.filter_map(|path| find_in(folder, &path).ok()).collect()
+}
+
 /// A file of the game's data folder by its path below it, without regard to upper and lower case.
 pub fn read_from(folder: &Path, path: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(find_in(folder, path)?).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Where [`read_from`] finds it.
+pub fn find_in(folder: &Path, path: &str) -> Result<PathBuf, String> {
     let mut at = folder.to_path_buf();
     for name in path.split('/') {
         let entries = std::fs::read_dir(&at).map_err(|e| format!("{}: {e}", at.display()))?;
@@ -157,7 +175,7 @@ pub fn read_from(folder: &Path, path: &str) -> Result<Vec<u8>, String> {
         let same = |p: &PathBuf| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name));
         at = paths.find(same).ok_or_else(|| format!("{path} not found"))?;
     }
-    std::fs::read(&at).map_err(|e| format!("{path}: {e}"))
+    Ok(at)
 }
 
 /// Reads a level. `read` gives a file by its path below the game's data folder, without regard to upper and lower case.

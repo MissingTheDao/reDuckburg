@@ -6,7 +6,8 @@
 
 use crate::figure_shadows::{self, Shadows};
 use osp_engine::draw::{
-    sort_step, Anchor, Blend, Camera, Cull, DrawList, Fills, Fog, Item, Mat34, Material, Space, TextureId, Vertex, View, Wrap,
+    transform,
+    sort_step, Anchor, Blend, Camera, Cull, DrawList, Fills, Fog, Item, Material, Space, TextureId, Vertex, View, Wrap,
 };
 
 /// What the GPU gets per corner.
@@ -209,9 +210,6 @@ pub fn fog_density(fog: &Fog, depth: f32) -> f32 {
     ((depth - start) * (last - first) / length).clamp(0.0, 1.0)
 }
 
-fn transform(m: &Mat34, p: [f32; 3]) -> [f32; 3] {
-    [0, 1, 2].map(|r| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3])
-}
 
 /// Maps positions on the original's screen to clip space for one view.
 struct Screen {
@@ -349,7 +347,10 @@ fn can_appear(corners: &[Corner], cull: Cull) -> bool {
 
 /// Place of a sorted triangle: far before near, and among equals the last added first. What has no depth comes after
 /// everything else and keeps its order, because it was laid out as a stack of layers.
-fn sort_place(corners: &[Corner], decal: bool, added: u32) -> (u32, u32) {
+fn sort_place(corners: &[Corner], decal: bool, after: Option<f32>, added: u32) -> (u32, u32) {
+    if let Some(step) = after.and_then(sort_step) {
+        return (u32::from(step), u32::MAX);
+    }
     let farthest = corners.iter().fold(f32::MIN, |far, c| far.max(c.seen[2]));
     match sort_step(if decal { pulled(farthest) } else { farthest }) {
         Some(step) => (u32::from(step), u32::MAX - added),
@@ -432,7 +433,7 @@ pub fn build(list: &DrawList, shape: &Shape) -> Frame {
                     frame.dropped += 1;
                     continue;
                 }
-                sorted.push((sort_place(triangle, item.material.decal, sorted.len() as u32), state, first));
+                sorted.push((sort_place(triangle, item.material.decal, item.sorts_after, sorted.len() as u32), state, first));
             }
         }
         sorted.sort_unstable_by_key(|&(place, ..)| place);

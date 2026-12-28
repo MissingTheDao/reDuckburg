@@ -111,10 +111,11 @@ impl Hand {
             });
         }
         let rows = own_settings::rows(&self.settings);
-        let (wish, sounds) = self.journey.hear_menu(&mut input, &OwnMenu { rows: Some(&rows), continues: self.continues });
+        let (wish, sounds) = self.journey.hear_menu(&mut input, &OwnMenu { rows: Some(&rows), continues: self.continues, ..OwnMenu::default() });
         self.sounds += sounds.len();
         match wish {
             Some(MenuWish::Change { row, more }) => own_settings::change(&mut self.settings, row, more),
+            Some(MenuWish::LeaveMap) => unreachable!("not in this menu"),
             Some(MenuWish::Continue) => self.wishes += 1,
             None => {}
         }
@@ -202,15 +203,20 @@ fn the_page_is_steered_like_the_games_own() {
         for _ in 0..8 {
             hand.press(To::Down);
         }
+        hand.is_at("MENU ON THE PLATES ( ON )", "LANGUAGE");
+        hand.press(To::Take);
+        hand.is_at("MENU ON THE PLATES ( OFF )", "LANGUAGE");
+        assert!(!hand.settings.pause_on_plates);
+        hand.press(To::Up);
         hand.is_at("SHADOWS ( OFF )", "LANGUAGE");
         hand.press(To::Take);
         hand.is_at("SHADOWS ( ON )", "LANGUAGE");
         assert!(hand.settings.figure_shadows);
         hand.press(To::Up);
-        hand.is_at("LOADING PICTURES ( 3 S )", "LANGUAGE");
+        hand.is_at("LOADING PICTURES ( OFF )", "LANGUAGE");
         hand.press(To::Take);
-        hand.is_at("LOADING PICTURES ( 4 S )", "LANGUAGE");
-        (0..2).for_each(|_| hand.press(To::Right));
+        hand.is_at("LOADING PICTURES ( 1 S )", "LANGUAGE");
+        (0..5).for_each(|_| hand.press(To::Right));
         hand.is_at("LOADING PICTURES ( 6 S )", "LANGUAGE");
         assert_eq!((hand.settings.speech_volume.of_100(), hand.settings.loading_picture_seconds.0), (0, 6));
 
@@ -311,7 +317,7 @@ fn a_longer_list_moves_with_the_cursor() {
             if held {
                 input.press_key(if step < rows.len() { 208 } else { 200 });
             }
-            hand.journey.hear_menu(&mut input, &OwnMenu { rows: Some(&rows), continues: None });
+            hand.journey.hear_menu(&mut input, &OwnMenu { rows: Some(&rows), continues: None, ..OwnMenu::default() });
         }
         let level = hand.journey.level().unwrap();
         let own = level.own_lines();

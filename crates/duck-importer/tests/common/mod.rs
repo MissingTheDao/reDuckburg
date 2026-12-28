@@ -42,6 +42,22 @@ pub fn raw_image(plain: &[u8]) -> Vec<u8> {
     raw
 }
 
+/// The same with sectors of mode 2, as the US disc of 2000 has them. Eight bytes stand before the content, and the checksum covers these and
+/// the content only.
+pub fn raw_image_of_mode_2(plain: &[u8]) -> Vec<u8> {
+    let mut raw = raw_image(plain);
+    for (sector, user) in raw.chunks_mut(2352).zip(plain.chunks(SECTOR)) {
+        sector[15] = 2;
+        // Kind of content: data. It is there twice.
+        sector[16..24].copy_from_slice(&[0, 0, 8, 0, 0, 0, 8, 0]);
+        sector[24..24 + SECTOR].copy_from_slice(user);
+        let sum = edc(&sector[16..24 + SECTOR]);
+        sector[24 + SECTOR..][..4].copy_from_slice(&sum.to_le_bytes());
+        sector[28 + SECTOR..].fill(0);
+    }
+    raw
+}
+
 /// The plain image of a disc with these files, by path and content. Every folder has a sector, then come the files.
 pub fn image_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let folder_of = |path: &str| path.rsplit_once('/').map_or(String::new(), |p| p.0.to_string());

@@ -329,6 +329,24 @@ fn halting_holds_every_voice_and_keeps_what_the_game_paused() {
     }
 }
 
+/// As in the pause of the game: what sounds stands still, and what begins then is heard.
+#[test]
+fn a_page_of_ours_holds_all_but_its_own_sound() {
+    for preset in [Preset::Original, Preset::Modern] {
+        let mut b = bench(Settings::new(preset));
+        b.load(1, 0.5, STEP * 40, false);
+        b.hear(&[start(7, 1, flat(127, 64))]);
+        let hear = |b: &mut Bench| b.hear(&[])[MIDDLE][0];
+        b.voices.hold(Some(VoiceId(9)));
+        assert_eq!(hear(&mut b), 0.0);
+        assert!(b.hear(&[start(9, 1, flat(127, 64))])[MIDDLE][0] > 0.1, "the cursor");
+        b.step(&[VoiceCommand::Stop { voice: VoiceId(9) }]);
+        assert_eq!(hear(&mut b), 0.0);
+        b.voices.hold(None);
+        assert!(hear(&mut b) > 0.1, "it goes on");
+    }
+}
+
 /// Speech is recorded in one channel, music comes in stereo from the disc. Recorded equally loud, they are equally loud in the
 /// original's mix too, but for a little: its memory and its sound (trail, 222 seconds) show 0.48 of the music on the left and 0.49 on the
 /// right. Ours once had all of it, and nobody could hear the speech.
@@ -353,7 +371,7 @@ fn music_does_not_drown_speech() {
 #[test]
 fn music_steps_back_for_speech_without_pumping() {
     let loudness = |duck_music: bool| {
-        let mut b = bench(Settings { duck_music, ..Settings::new(Preset::Modern) });
+        let mut b = bench(Settings { duck_music, clear_speech: false, ..Settings::new(Preset::Modern) });
         let music = Sound { channels: 2, rate: RATE, samples: vec![8192; 600_000], repeat: None, volume: 127, streamed: true, spoken: false };
         // Silent itself, so that only the music is heard.
         let speech = Sound { channels: 1, rate: RATE, samples: vec![0; 22050], repeat: None, volume: 127, streamed: true, spoken: true };
@@ -385,6 +403,49 @@ fn music_steps_back_for_speech_without_pumping() {
     }
     assert!((2.0..6.0).contains(&down(262)), "and a second to come back: {}", down(262));
     assert!(down(320).abs() < 0.01, "{}", down(320));
+}
+
+/// Beside speech, effects and music go down by 10 dB; speech goes up if it was recorded quietly. Afterwards all is as before.
+#[test]
+fn speech_is_clear() {
+    // The loudness of one sound, before, while and after somebody speaks.
+    let heard = |clear_speech: bool, preset: Preset, streamed: bool| {
+        let mut b = bench(Settings { clear_speech, ..Settings::new(preset) });
+        let sound = Sound { channels: 1, rate: RATE, samples: vec![8192; 300_000], repeat: None, volume: 127, streamed, spoken: false };
+        let speech = Sound { samples: vec![0; 22_050], streamed: true, spoken: true, ..sound.clone() };
+        b.voices.load(SoundId(1), &sound).unwrap();
+        b.voices.load(SoundId(2), &speech).unwrap();
+        let mut heard = vec![];
+        for step in 0..260 {
+            let commands = match step {
+                0 => vec![start(1, 1, flat(127, 64))],
+                60 => vec![start(2, 2, flat(127, 64))],
+                _ => vec![],
+            };
+            assert_eq!(b.voices.step(&commands), []);
+            let rate = if preset == Preset::Original { RATE as usize } else { 48_000 };
+            let mut out = vec![0.0; rate / 60 * 2];
+            b.mixer.render(&mut out, 2);
+            b.voices.report();
+            heard.push(out[out.len() - 2]);
+        }
+        [50, 110, 255].map(|step| 20.0 * (heard[step] / heard[50]).log10())
+    };
+    for streamed in [false, true] {
+        let [_, during, after] = heard(true, Preset::Modern, streamed);
+        assert!((during + 10.0).abs() < 0.1 && after.abs() < 0.01, "streamed {streamed}: {during}, then {after}");
+        assert_eq!(heard(Settings::new(Preset::Original).clear_speech, Preset::Original, streamed), [0.0; 3], "not in the original");
+    }
+
+    let speech = |clear_speech: bool| {
+        let mut b = bench(Settings { clear_speech, ..Settings::new(Preset::Modern) });
+        // 18 dB below the loudest: 7 dB are missing.
+        let sound = Sound { channels: 1, rate: RATE, samples: vec![4125; 60_000], repeat: None, volume: 127, streamed: false, spoken: true };
+        b.voices.load(SoundId(1), &sound).unwrap();
+        b.hear(&[start(1, 1, flat(127, 64))])[MIDDLE][0]
+    };
+    let up = 20.0 * (speech(true) / speech(false)).log10();
+    assert!((up - 7.0).abs() < 0.1, "{up}");
 }
 
 #[test]

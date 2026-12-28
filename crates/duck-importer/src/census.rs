@@ -186,7 +186,7 @@ fn check_bank(files: &Files, banks: &Banks, bank: &Bank) -> Outcome {
         match &s.content {
             Content::Sample(sample) => {
                 let name = format!("/{}", sample.name.to_lowercase());
-                let in_file = !matches!(sample.data, SampleData::Bank(_));
+                let in_file = !matches!(sample.data, SampleData::Bank(_) | SampleData::BankApm(_));
                 if in_file && !files.keys().any(|f| f.starts_with(SOUND) && f.ends_with(&name)) {
                     missing.push(&sample.name[..]);
                 }
@@ -221,16 +221,18 @@ fn video(files: &Files, path: &str, data: &[u8]) -> Outcome {
     let name = path.rsplit('/').next().unwrap_or_default();
     for language in 0..video::LANGUAGES.len() as u16 {
         let number = video::sound_bank(name, language).ok_or("no sound is known for this video")?;
-        let bank = files.get(&format!("{SOUND}bnk_{number}.bnm")).ok_or("its sound is missing")?;
-        let bank = Bank::parse(bank).map_err(text)?;
+        let stored = files.get(&format!("{SOUND}bnk_{number}.bnm")).ok_or("its sound is missing")?;
+        let bank = Bank::parse(stored).map_err(text)?;
         let Some(Content::Sample(sample)) = bank.sounds.first().map(|s| &s.content) else {
             return Err(format!("sound bank {number} does not begin with a sample"));
         };
-        let SampleData::Bank(place) = &sample.data else {
-            return Err(format!("the sound in bank {number} is in another file"));
+        let frames = match &sample.data {
+            SampleData::Bank(place) => place.len() / 2 / usize::from(sample.channels),
+            SampleData::BankApm(place) => Apm::parse(&stored[place.clone()]).map_err(text)?.frames as usize,
+            _ => return Err(format!("the sound in bank {number} is in another file")),
         };
-        let frames = place.len() / 2 / usize::from(sample.channels);
-        if (frames as f32 / sample.rate as f32 - seconds).abs() > 1.0 {
+        // Some of the US edition are two seconds shorter than their film.
+        if (frames as f32 / sample.rate as f32 - seconds).abs() > 2.5 {
             return Err(format!("sound bank {number} is not as long as the pictures"));
         }
     }

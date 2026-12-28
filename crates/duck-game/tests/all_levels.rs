@@ -1,5 +1,9 @@
 //! Opens every level of the player's disc. `DUCK_DATA` names the disc's data folder.
 
+#[allow(dead_code)]
+#[path = "../../duck-host/tests/edition/mod.rs"]
+mod edition;
+
 use duck_formats::{archive::Archive, description::Description, texture::Picture};
 use duck_game::level_start::{level_names, loaded_banks, open, read_from};
 use duck_game::sounds::load;
@@ -71,8 +75,9 @@ fn every_level_stands_and_draws() {
     }
     println!("at most {most_limbs} limbs at the start");
     // One shape of a model in Haunted_3_B has nonsense for the kind of its only part, in the level's file. The original would jump through
-    // a table with it: it cannot ever have drawn that shape.
-    assert_eq!(left_out, BTreeMap::from([("parts of shapes", 1)]));
+    // a table with it: it cannot ever have drawn that shape. In the US edition the file is whole.
+    let nonsense = if edition::is_european() { BTreeMap::from([("parts of shapes", 1)]) } else { BTreeMap::new() };
+    assert_eq!(left_out, nonsense);
     println!("alpha not as the level says: {odd:?}");
 }
 
@@ -142,8 +147,8 @@ fn every_level_sounds() {
     let (mut heard, mut with_music) = (0, 0);
     for name in names {
         let start = open(&name, steady_random(), |path| read_from(&data, path)).unwrap();
-        // What the original plays there.
-        assert!(name != "trail" || start.music == Some(EventId(0x47_0000)), "{:?}", start.music);
+        // What the original plays there. The US edition has the same bank under another number.
+        assert!(name != "trail" || matches!(start.music, Some(EventId(0x46_0000 | 0x47_0000))), "{:?}", start.music);
         let begins_with_music = start.music.is_some_and(|e| e.0 >> 16 < 0xfffe);
         let sounds = load(&start.events, "english", |path| read_from(&data, path)).unwrap_or_else(|e| panic!("{name}: {e}"));
         // A sound in a bank that is not loaded would be silent in the original. None leads there.

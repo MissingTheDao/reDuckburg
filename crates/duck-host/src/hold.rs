@@ -101,6 +101,33 @@ impl Hold {
     }
 }
 
+/// Black instead of a picture that would only flash: most levels are read within a tenth of a second.
+#[derive(Debug, Default)]
+pub struct Dim {
+    /// Seconds in which pictures were shown since the level is read. If a step has to read for itself after all, none is shown for so long, and that does not
+    /// count: else the picture would come at once after it, for the moment that is left.
+    seen: f64,
+    last: Option<f64>,
+}
+
+impl Dim {
+    /// A thread reads the level meanwhile, for about half a second from a hard disk. The picture must not begin just when that is over.
+    const LATER: f64 = 1.0;
+    const COMES: f64 = 0.25;
+    /// Between two pictures; whatever is longer was a step that reads.
+    const LONGEST: f64 = 1.0 / 30.0;
+
+    /// For each picture that is drawn: how dark it is, from 0 to 1.
+    pub fn darkness(&mut self, now: f64, is_loading: bool) -> f32 {
+        if !is_loading {
+            *self = Self::default();
+            return 0.0;
+        }
+        self.seen += self.last.replace(now).map_or(0.0, |last| (now - last).min(Self::LONGEST));
+        1.0 - ((self.seen - Self::LATER) / Self::COMES).clamp(0.0, 1.0) as f32
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +192,21 @@ mod tests {
             p.press(Part::South);
         });
         assert_eq!((waited, pad.left, pad.buttons(), pad.triggers), (false, [0x7fff, 0], 0, [0, 0]));
+    }
+
+    #[test]
+    fn a_picture_never_flashes() {
+        let mut dim = Dim::default();
+        // 60 pictures a second.
+        let mut at = |second: f64, is_loading: bool| (0..(second * 60.0) as u32).map(|i| dim.darkness(f64::from(i) / 60.0, is_loading)).collect::<Vec<_>>();
+        assert!(at(1.0, true).iter().all(|d| *d == 1.0), "a level that is there soon");
+        assert!(at(0.1, false).iter().all(|d| *d == 0.0), "nothing else is made darker");
+        let long = at(1.5, true);
+        assert!(long.windows(2).all(|w| (0.0..0.08).contains(&(w[0] - w[1]))), "it comes slowly");
+        assert_eq!((long[0], long[89]), (1.0, 0.0));
+        // One step that reads for two seconds, and two short ones: the picture does not come for the last moment.
+        let mut dim = Dim::default();
+        assert_eq!([0.0, 0.02, 2.02, 2.05, 2.07].map(|now| dim.darkness(now, true)), [1.0; 5]);
     }
 
     #[test]

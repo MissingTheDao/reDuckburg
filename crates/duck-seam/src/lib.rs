@@ -35,6 +35,8 @@ pub struct StepCause {
 pub struct Own {
     /// The player has just taken CONTINUE. The game stands in its menu and knows nothing of that line.
     pub continues: bool,
+    /// The player has just taken TO THE MENU on our page on the map.
+    pub leaves_map: bool,
     /// A game is kept by itself after a level: see the setting of this name.
     pub saves_after_level: bool,
 }
@@ -158,6 +160,7 @@ pub enum MenuRow {
     SaveAfterLevel,
     LoadingPicture,
     FigureShadows,
+    PauseOnPlates,
 }
 
 /// What stands behind it.
@@ -176,6 +179,8 @@ pub struct OwnMenu<'a> {
     pub rows: Option<&'a [(MenuRow, MenuValue)]>,
     /// CONTINUE above NEW GAME. `None`: there is no such line.
     pub continues: Option<MenuLine>,
+    /// On the plates of a world, where the game has no menu, Escape opens a page of ours.
+    pub on_plates: bool,
 }
 
 /// A line of the port's own on a page of the game.
@@ -197,6 +202,8 @@ pub enum MenuWish {
     Change { row: MenuRow, more: bool },
     /// CONTINUE was taken. The game hears nothing until its menu is gone or the player goes to another line.
     Continue,
+    /// TO THE MENU was taken on our page on the map.
+    LeaveMap,
 }
 
 /// The picture that is shown before a level.
@@ -207,6 +214,16 @@ pub enum Loading {
     Reads,
     /// The next step begins the level.
     Ready,
+}
+
+/// See [`Game::next_level`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NextLevel<'a> {
+    pub name: &'a str,
+    /// The picture before it was not read yet, either.
+    pub with_picture: bool,
+    /// The next step reads: the picture, if it was not read yet, else the files of the level.
+    pub is_due: bool,
 }
 
 pub trait Game {
@@ -235,6 +252,10 @@ pub trait Game {
     fn hear_menu(&mut self, _input: &mut StepInput, _menu: &OwnMenu) -> (Option<MenuWish>, Vec<VoiceCommand>) {
         (None, vec![])
     }
+    /// A page of the port's own halts the game: no step is to be made, and the picture shows the last one. Asked after [`Self::hear_menu`].
+    fn is_held(&self) -> bool {
+        false
+    }
     /// Before a step, and before it is recorded, if early jumps count: a jump that is pressed a moment before Donald lands is taken out of
     /// `input`, and put in when he has landed.
     fn hear_jump(&mut self, _input: &mut StepInput) {}
@@ -244,6 +265,16 @@ pub trait Game {
     /// Whether the picture before a level is shown, and what is still to do.
     fn loading(&self) -> Loading {
         Loading::No
+    }
+
+    /// Whether a level is read right now, also the first one after the program has started.
+    fn is_loading(&self) -> bool {
+        false
+    }
+
+    /// The level whose files the game reads next. Not before the last film is in memory: two who read from one disk are slower than one.
+    fn next_level(&self) -> Option<NextLevel<'_>> {
+        None
     }
     /// Whether a level goes on in which Escape opens a menu. Not on the map, in a menu or in a film: there it leads elsewhere.
     fn is_played(&self) -> bool {

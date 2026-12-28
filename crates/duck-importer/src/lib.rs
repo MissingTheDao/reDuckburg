@@ -38,7 +38,7 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, Write};
 use std::path::Path;
 
-/// A disc this program knows.
+/// A disc this program knows as a whole image. Two of them may have the same files of the game: then they have the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Edition {
     pub name: &'static str,
@@ -56,6 +56,20 @@ pub const EDITIONS: &[Edition] = &[Edition {
     plain_sha1: "7a8815c02405179fb0b490466da368bea50c2fe1",
     volume: "DONALD",
     sectors: 258_926,
+}, Edition {
+    // Of 2000, in sectors of mode 2.
+    name: "USA (English, French, German, Spanish, Italian)",
+    raw_sha1: "c6e5abf6ea5f70fcec388b0db4454aac7f677248",
+    plain_sha1: "4305d6224ee3df7b69c387a1cca11c659edfdc7f",
+    volume: "DONALD",
+    sectors: 241_450,
+}, Edition {
+    // The re-release: another setup, the same game.
+    name: "USA (English, French, German, Spanish, Italian)",
+    raw_sha1: "fe337b5094cd347fe18e01a371881b818d243b6b",
+    plain_sha1: "a5c0a19fe5a9d377070e761a0eb039eac7a3522f",
+    volume: "DONALD",
+    sectors: 248_366,
 }];
 
 #[derive(Debug)]

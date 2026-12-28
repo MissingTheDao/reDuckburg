@@ -11,6 +11,7 @@ use crate::scene::SceneNode;
 use crate::scenery::InSight;
 use crate::seen::Sight;
 use crate::sight::Ground;
+use crate::spots::Spot;
 use crate::view::{self, Window};
 use crate::world::{Actor, Content, Standard, World};
 use osp_image::{orig_struct, Id, LayoutError};
@@ -364,7 +365,18 @@ impl Cast {
                 let stays = !world.effects.hides_scene || standard.custom & custom::NEVER_STOPS != 0;
                 // Scripts take somebody out of the picture by this flag, together with the shadow.
                 let is_drawn = node.drawing & surface::IS_ACTOR != 0;
-                if node.flags & node_flag::LEFT_OUT != 0 || standard.flags & AWAKE == 0 || !stays || !is_drawn {
+                if node.flags & node_flag::LEFT_OUT != 0 || !stays || !is_drawn {
+                    continue;
+                }
+                // Without a shadow in its own shape, which would reach into the middle.
+                let how = self.waiting.get(&actor.index()).copied().flatten();
+                if how.is_some() && early.is_some_and(|sight| world.waits_to_be_seen(*actor, sector, sight)) {
+                    list.fills = if fills.is_own() { Fills::OwnBeside } else { Fills::Beside };
+                    list.takes_shadows = standard.custom & custom::TAKES_SHADOWS != 0;
+                    self.draw_actor(world, surfaces, *actor, lights, Air::Of { fog }, how, list);
+                    (list.fills, list.takes_shadows) = (fills, false);
+                }
+                if standard.flags & AWAKE == 0 {
                     continue;
                 }
                 // Who is hidden throws a shadow all the same: another figure plays the part while Donald comes into a level.
@@ -381,17 +393,10 @@ impl Cast {
                 if standard.custom & custom::SHADOW != 0 && fade != 0.0 && shadows < MOST_SHADOWS {
                     shadows += usize::from(self.draw_shadow(world, surfaces, *actor, sector, fade, fog, own_shape, list));
                 }
-                // Without a shadow in its own shape, which would reach into the middle.
-                let state = early.filter(|sight| !is_hidden && world.waits_to_be_seen(*actor, sector, sight)).and_then(|_| *self.waiting.get(&actor.index())?);
-                if state.is_some() {
-                    list.fills = if fills.is_own() { Fills::OwnBeside } else { Fills::Beside };
-                    list.takes_shadows = standard.custom & custom::TAKES_SHADOWS != 0;
-                    self.draw_actor(world, surfaces, *actor, lights, Air::Of { fog }, state, list);
-                    (list.fills, list.takes_shadows) = (fills, false);
-                }
             }
             list.fills = Fills::No;
         }
+        crate::spots::lay(list);
     }
 
     /// A picture on the ground below an actor, turned like it and smaller the higher it is. Says whether there is one. `own_shape`:
@@ -442,6 +447,12 @@ impl Cast {
         let (mut color, repeats) = (surfaces.unlit(surface, manner.opacity, world.session.brighter()), surfaces.repeats(surface));
         if own_shape.is_some() {
             color.0[3] = (f32::from(color.0[3]) * strength).round() as u8;
+        }
+        if list.fitted_spots {
+            let sides = [[ahead * along, aside * along], [-aside * across, ahead * across]];
+            let material = surfaces.material_at(surface, manner, None);
+            list.spots.push(Spot { actor, center: [x, y, z - ABOVE_GROUND], normal: n, sides, material, repeats, color, opacity });
+            return true;
         }
         let view = list.views.last().expect("a view before the first shadow").camera.world_to_view;
         // The original keeps pictures with the lowest row first.

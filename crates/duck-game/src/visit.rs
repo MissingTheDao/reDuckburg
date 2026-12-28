@@ -1,5 +1,6 @@
 //! A level that runs, seen by its own camera while the player steers Donald, or by a visitor who flies around, for looking at levels.
 
+use crate::extra_lines::plates::{self, PlatesPage};
 use crate::extra_lines::{self, ExtraLines, Heard};
 use crate::own_saves::Sign;
 use crate::looked_at;
@@ -11,7 +12,7 @@ use crate::level_start::{LevelStart, StartError};
 use crate::stage::{Shot, Stage};
 use crate::textures::textures;
 use crate::sounds::LevelSounds;
-use crate::between::{cover, draw_backcloth};
+use crate::between::{cover, draw_backcloth, shade};
 use duck_seam::{Assets, Game, MenuWish, OwnMenu, ScreenWish, StepCause, StepInput, Stepped, Texture};
 use osp_engine::cast::Cast;
 use osp_engine::draw::{DrawList, Fills, TextureId};
@@ -109,6 +110,8 @@ pub struct Visit {
     follows_only: bool,
     /// Ours in the menu of the game.
     extra_lines: ExtraLines,
+    /// Ours on the map.
+    plates_page: PlatesPage,
     /// Rooms that only a wide picture shows.
     sides: Sides,
     /// The level, in the game's list.
@@ -223,6 +226,19 @@ impl Visit {
         (wish, if moved { vec![extra_lines::CURSOR] } else { vec![] })
     }
 
+    /// The same on the map, where the game has no menu but in the house. `can_leave`: nothing is half done there.
+    pub fn hear_plates(&mut self, input: &mut StepInput, menu: &OwnMenu, can_leave: bool) -> (Option<MenuWish>, Vec<VoiceCommand>) {
+        // The world is only looked at when somebody wants something.
+        let can_open = !self.plates_page.is_open() && plates::can_open(self.stage.world());
+        let Heard { wish, moved } = self.plates_page.hear(can_open, can_leave, input, menu);
+        (wish, if moved { vec![extra_lines::CURSOR] } else { vec![] })
+    }
+
+    /// The page on the plates is open: no step is to be made.
+    pub fn is_held(&self) -> bool {
+        self.plates_page.is_open()
+    }
+
     /// See [`Stage::hear_jump`].
     pub fn hear_jump(&mut self, input: &mut StepInput) {
         self.stage.hear_jump(input);
@@ -313,6 +329,7 @@ impl Visit {
             follows_only: false,
             voices_begun: 0,
             extra_lines: ExtraLines::default(),
+            plates_page: PlatesPage::default(),
             sides: Sides::default(),
             name,
         })
@@ -445,6 +462,10 @@ impl Game for Visit {
         let exchanged = [exchanged, gone].concat();
         world.effects.draw_overlay(world.play.is_paused, &exchanged, looks, &self.prompts, list);
         world.effects.draw_own_lines(&own, looks, list);
+        if self.plates_page.is_open() {
+            shade(list);
+            world.effects.draw_own_lines(&self.plates_page.shown(world.session.language), looks, list);
+        }
     }
 }
 

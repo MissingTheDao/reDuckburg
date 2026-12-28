@@ -3,6 +3,7 @@
 //! Every step does one part, so that the picture is seen and the bar grows. Nobody waits longer than the reading takes. In a film
 //! the original goes by the place in its sound; here it is the time of the steps, which is real time as well.
 
+use crate::extra_lines::CURSOR_SOUND;
 use crate::level_start::{level_names, open, LevelStart, StartError};
 use crate::loading::{Bar, Film, LoadingPicture, Tint, SIZE};
 use crate::sounds::{load, LevelSounds};
@@ -13,7 +14,7 @@ use duck_formats::texture::Picture as Stored;
 use duck_formats::video::avi::Avi;
 use duck_formats::video::speech_folder;
 use duck_formats::video::indeo::{Decoder, Picture};
-use duck_seam::{Assets, Loading, StepCause, StepInput, Stepped, Texture};
+use duck_seam::{Assets, Loading, NextLevel, StepCause, StepInput, Stepped, Texture};
 use osp_engine::draw::{Anchor, Blend, Camera, DrawList, Material, Rgba8, Space, TextureId, Vertex, View, Wrap, IDENTITY};
 use osp_engine::effects::backcloth::{Backcloth, COLUMNS, ROWS};
 use osp_engine::progress::Passage;
@@ -74,6 +75,7 @@ pub struct Between {
     passage: Option<Passage>,
     films: VecDeque<Film>,
     playing: Option<Playing>,
+    had_film: bool,
     /// Whether the jump and a pad end films, too.
     more_keys: bool,
     /// Whether a key that ends films was down in the last step: only a new press counts.
@@ -128,6 +130,7 @@ impl Between {
             passage: Some(passage),
             films,
             playing: None,
+            had_film: false,
             more_keys,
             was_pressed: true,
             bar: None,
@@ -174,7 +177,7 @@ impl Between {
         if let Some(film) = self.films.pop_front() {
             match Playing::begin(film, sources, self.language) {
                 Ok((playing, assets, voice)) => {
-                    (self.playing, self.has_picture) = (Some(playing), false);
+                    (self.playing, self.has_picture, self.had_film) = (Some(playing), false, true);
                     stepped.assets = Some(assets);
                     stepped.voices.push(voice);
                 }
@@ -200,7 +203,9 @@ impl Between {
                 Work::Sounds(Box::new(open(&self.level, random, &sources.data)?))
             }
             Work::Sounds(start) => {
-                let sounds = load(&start.events, sources.speech_in(self.language), &sources.data)?;
+                let mut sounds = load(&start.events, sources.speech_in(self.language), &sources.data)?;
+                // The map has no menu of the game, and so not the sound of its cursor.
+                sounds.add(CURSOR_SOUND, &sources.data);
                 Work::Level(start, sounds)
             }
             Work::Level(start, sounds) => {
@@ -234,6 +239,11 @@ impl Between {
         self.passage.as_ref().map(|p| &p.session)
     }
 
+    /// A level is read, and the picture that belongs to it is there, if it has one.
+    pub fn is_loading(&self) -> bool {
+        self.publisher.is_none() && self.playing.is_none() && self.films.is_empty()
+    }
+
     pub fn loading(&self) -> Loading {
         match self.work {
             _ if !self.has_picture || self.playing.is_some() || !self.films.is_empty() => Loading::No,
@@ -241,6 +251,14 @@ impl Between {
             Work::Level(..) => Loading::Ready,
             Work::Picture | Work::Done => Loading::No,
         }
+    }
+
+    pub fn reads_next(&self) -> Option<NextLevel<'_>> {
+        let with_picture = matches!(self.work, Work::Picture);
+        let is_reading = matches!(self.work, Work::Open | Work::Sounds(_));
+        // Without a film the next step reads the picture, and nobody can be faster than that.
+        let is_time = self.publisher.is_none() && self.films.is_empty() && (with_picture && self.had_film || is_reading);
+        is_time.then(|| NextLevel { name: &self.level, with_picture, is_due: self.playing.is_none() })
     }
 
     fn done(&self) -> f32 {
@@ -267,6 +285,10 @@ impl Between {
             picture(list, PICTURE, rect);
             if let Some(bar) = &self.bar {
                 draw_bar(list, bar, list.loading.unwrap_or(self.done()));
+            }
+            let darkness = (list.loading_darkness.clamp(0.0, 1.0) * 255.0).round() as u8;
+            if darkness > 0 && self.is_loading() {
+                quad(list, Material { blend: Blend::Alpha, ..FLAT }, rect, [Rgba8([0, 0, 0, darkness]); 4]);
             }
         }
     }
@@ -325,6 +347,18 @@ pub fn draw_backcloth(list: &mut DrawList, cloth: &Backcloth) {
         [[point(r, c), point(r, c + 1), point(r + 1, c + 1)], [point(r, c), point(r + 1, c), point(r + 1, c + 1)]]
     });
     list.push(Space::Screen { anchor: Anchor::Stretch, depth: 0.0 }, FLAT, &corners, &faces.collect::<Vec<_>>());
+}
+
+/// Darkens all that is drawn already, a wide picture up to its edges: for words of ours over a level that stands still.
+pub fn shade(list: &mut DrawList) {
+    /// Of 255. The words are easy to read, and one still sees where one was.
+    const DARK: u8 = 150;
+    let [_, _, width, height] = flat_view(list, None);
+    let corners = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
+    let corners = corners.map(|[x, y]| Vertex { pos: [x, y, 0.0], uv: [0.0; 2], color: Rgba8([0, 0, 0, DARK]) });
+    list.push(Space::Screen { anchor: Anchor::Stretch, depth: 0.0 }, Material { blend: Blend::Alpha, ..FLAT }, &corners, &[[0, 1, 2], [0, 2, 3]]);
+    // For the words: glass in one view is sorted, and this would come over them.
+    flat_view(list, None);
 }
 
 /// Over all that is drawn already. Beside it a wide picture is black, as beside a film.

@@ -9,6 +9,7 @@ use duck_game::visit::Visit;
 use duck_host::buttons::{draw, names, Font};
 use osp_engine::draw::{ButtonPicture, Buttons, TextureId};
 use osp_engine::effects::{Instead, Line, Quad};
+use osp_engine::world::World;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -51,6 +52,13 @@ fn read(text: &[u8], places: &[osp_engine::effects::Place]) -> String {
     out
 }
 
+/// How many texts name keys. In the US edition two Swedish ones speak of the wrong key, and stay as they are.
+fn expected(world: &World) -> usize {
+    const SWEDISH: i32 = World::FIRST_COMMON_TEXT + 27;
+    let name = world.text(SWEDISH).flatten().expect("the name of a language");
+    if world.effects.texts[name.index()].0 == b"Swedish" { 234 } else { 236 }
+}
+
 #[test]
 #[ignore = "needs the disc's files"]
 fn every_text_that_names_a_key_shows_its_picture() {
@@ -59,7 +67,7 @@ fn every_text_that_names_a_key_shows_its_picture() {
     let start = || open("trail", steady_random(), |path| read_from(&data, path)).unwrap();
     let mut world = start().world;
     let places = prompts::of_the_texts(&world);
-    assert_eq!(places.len(), prompts::count(), "texts that are not as the list knows them");
+    assert_eq!(places.len(), expected(&world), "texts that are not as the list knows them");
 
     // The letters are those that the program gets.
     let assets = Visit::new(start(), &archive, LevelSounds::default(), 1.0 / 60.0).unwrap().take_assets().unwrap();
@@ -92,6 +100,8 @@ fn every_text_that_names_a_key_shows_its_picture() {
             let words = read(&text, &places);
             let pictures = places.iter().filter(|p| matches!(p.shows, Instead::Button(_))).count();
             // Each picture stands alone, like a word, and no key is left in words.
+            // One Swedish text of the US edition has no space there, on the disc already.
+            let words = if words.ends_with("och\ntryck#") { words.replace("tryck#", "tryck #") } else { words };
             for (i, _) in words.match_indices('#') {
                 let near = [words[..i].chars().next_back(), words[i + 1..].chars().next()];
                 assert!(!near.into_iter().flatten().any(|c| c.is_alphanumeric() || c == '#' || c == '-'), "{what}: {words:?}");
@@ -131,6 +141,6 @@ fn the_list_fits_in_every_level() {
     let data = PathBuf::from(std::env::var("DUCK_DATA").expect("DUCK_DATA"));
     for name in level_names(&Description::parse(&read_from(&data, "Game.dsb").unwrap()).unwrap()) {
         let world = open(&name, steady_random(), |path| read_from(&data, path)).unwrap().world;
-        assert_eq!(prompts::of_the_texts(&world).len(), prompts::count(), "{name}");
+        assert_eq!(prompts::of_the_texts(&world).len(), expected(&world), "{name}");
     }
 }

@@ -24,6 +24,10 @@ pub struct LevelSounds {
 /// From here on it is no bank: the authors left the event empty, or it never got into one. The game is silent there.
 const NO_BANK: u32 = 0xfffe;
 
+pub(crate) fn bank_file(bank: u32) -> String {
+    format!("World/Sound/Bnk_{bank}.bnm")
+}
+
 fn number(r: Reference) -> u32 {
     u32::from(r.bank) << 16 | u32::from(r.index)
 }
@@ -39,16 +43,12 @@ struct Banks<R> {
 }
 
 impl<R: FnMut(&str) -> Result<Vec<u8>, String>> Banks<R> {
-    fn path(bank: u16) -> String {
-        format!("World/Sound/Bnk_{bank}.bnm")
-    }
-
     fn get(&mut self, bank: u16) -> Result<&(File, Vec<u8>), StartError> {
         Ok(match self.open.entry(bank) {
             Entry::Occupied(known) => known.into_mut(),
             Entry::Vacant(place) => {
-                let data = (self.read)(&Self::path(bank)).map_err(StartError::File)?;
-                let file = File::parse(&data).map_err(|why| StartError::Content(Self::path(bank), why))?;
+                let data = (self.read)(&bank_file(bank.into())).map_err(StartError::File)?;
+                let file = File::parse(&data).map_err(|why| StartError::Content(bank_file(bank.into()), why))?;
                 place.insert((file, data))
             }
         })
@@ -159,10 +159,11 @@ pub fn load(
         let repeat = sample.repeat.as_ref().map(|r| r.start as usize..r.end as usize);
         let name = sample.name.clone();
         let stored = Pcm { rate: sample.rate, channels: sample.channels, samples: vec![0; sample.channels.into()] };
-        let streamed = !matches!(sample.data, SampleData::Bank(_));
+        let streamed = !matches!(sample.data, SampleData::Bank(_) | SampleData::BankApm(_));
         let failed = |path: String| move |why| StartError::Content(path, why);
         let pcm = match &sample.data {
             SampleData::Bank(place) => Pcm { samples: samples(&data[place.clone()]), ..stored },
+            SampleData::BankApm(place) => Apm::parse(&data[place.clone()]).map_err(failed(bank_file(r.bank.into())))?.decode(),
             kind => {
                 let is_wav = *kind == SampleData::WavFile;
                 let stream = banks.stream(&name, language);
@@ -191,6 +192,22 @@ pub fn load(
         all.samples.push((id, sound));
     }
     Ok(all)
+}
+
+impl LevelSounds {
+    /// Adds a sound of ours to those that the level's events lead to: one that lies in a bank as it is. The game does not know that it is there. Without it
+    /// nothing is missing but a sound.
+    pub fn add(&mut self, id: SoundId, read: impl FnMut(&str) -> Result<Vec<u8>, String>) {
+        if self.samples.iter().any(|(known, _)| *known == id) {
+            return;
+        }
+        let mut banks = Banks { read, open: BTreeMap::new() };
+        let Ok((Record { volume, content: Stored::Sample(sample), .. }, data)) = banks.sound(Reference::from(id.0)) else { return };
+        let SampleData::Bank(place) = &sample.data else { return };
+        let repeat = sample.repeat.as_ref().map(|r| r.start as usize..r.end as usize);
+        let sound = Sound { channels: sample.channels as u8, rate: sample.rate, samples: samples(&data[place.clone()]), repeat, volume: *volume, streamed: false, spoken: false };
+        self.samples.push((id, sound));
+    }
 }
 
 #[cfg(test)]

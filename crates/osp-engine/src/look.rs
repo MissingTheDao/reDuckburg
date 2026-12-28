@@ -134,6 +134,7 @@ struct Texture {
     /// As they are after loading, when a key colour has become holes.
     flags: u32,
     wrap: u8,
+    plate: Option<draw::PlatePart>,
 }
 
 /// Textures that a surface shows in turn.
@@ -492,9 +493,11 @@ impl Mesh {
         let moved = manner.wave.map(|wave| self.moved_by(&wave, &place, &view));
         let points = moved.as_ref().unwrap_or(&self.points);
         let takes_shadows = list.takes_shadows;
+        list.is_ground = takes_shadows;
         for patch in &self.patches {
             let surface = surfaces.surface(patch.surface);
             list.takes_shadows = takes_shadows && !surface.shines();
+            list.plate = surface.texture.and_then(|t| surfaces.textures[t.0 as usize].plate);
             let material = surfaces.material(patch.surface, manner);
             let scale = surfaces.repeats(patch.surface);
             let [du, dv] = surface.shift;
@@ -526,6 +529,7 @@ impl Mesh {
                 list.push(Space::World { object_to_world }, material, &vertices, &triangles);
             }
         }
+        list.plate = None;
         // A flat picture that turns to the eye would turn away from its shadows.
         list.takes_shadows = false;
         for sprite in &self.sprites {
@@ -548,7 +552,7 @@ impl Mesh {
             let space = Space::Billboard { center: place.point(points[usize::from(sprite.point)]) };
             list.push(space, draw::Material { cull: Cull::None, decal: false, ..material }, &corners, &[[0, 1, 2], [3, 2, 0]]);
         }
-        list.takes_shadows = takes_shadows;
+        (list.takes_shadows, list.is_ground) = (takes_shadows, false);
     }
 }
 
@@ -657,9 +661,14 @@ impl<'a> Reader<'a> {
             return Ok(None);
         }
         let end = texture.path.iter().position(|b| *b == 0).unwrap_or(texture.path.len());
-        let path = texture.path[..end].iter().map(|b| char::from(*b)).collect();
+        let path: String = texture.path[..end].iter().map(|b| char::from(*b)).collect();
         self.texture_places.push(at);
-        self.surfaces.textures.push(Texture { name: TextureName { path, key, has_alpha }, flags, wrap: texture.wrap });
+        let plate = match path.rsplit('\\').next() {
+            Some("wp_hypno.tga") => Some(draw::PlatePart::Vortex),
+            Some("wp_space.tga") => Some(draw::PlatePart::Ground),
+            _ => None,
+        };
+        self.surfaces.textures.push(Texture { name: TextureName { path, key, has_alpha }, flags, wrap: texture.wrap, plate });
         Ok(Some(TextureId(self.texture_places.len() as u32 - 1)))
     }
 

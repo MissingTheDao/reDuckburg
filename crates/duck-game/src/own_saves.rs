@@ -186,9 +186,8 @@ impl OwnSaves {
     /// After a step on the map. `leaves`: it was the last one there. While a nephew acts then, the next quiet moment on the map does it.
     pub fn watch(&mut self, world: &World, milliseconds: u32, leaves: bool) -> Vec<FileChange> {
         let now = world.progress();
-        let rests = has_mark(&now, NOBODY_ACTS);
-        self.knows_rest |= rests;
-        let nephew_acts = self.knows_rest && !rests || NEPHEW_WAITS.into_iter().any(|n| has_mark(&now, n));
+        self.knows_rest |= has_mark(&now, NOBODY_ACTS);
+        let nephew_acts = self.nephew_acts(&now);
         self.quiet = if now == self.last { self.quiet.saturating_add(milliseconds) } else { 0 };
         let is_time = self.quiet >= QUIET || leaves && !nephew_acts;
         self.last.clone_from(&now);
@@ -204,6 +203,16 @@ impl OwnSaves {
         }
         let kept = kept_now(world, now);
         self.keep(kept, &world.session)
+    }
+
+    /// He brings clothes just now, or is about to: `now` is what was reached.
+    fn nephew_acts(&self, now: &[u8]) -> bool {
+        self.knows_rest && !has_mark(now, NOBODY_ACTS) || NEPHEW_WAITS.into_iter().any(|n| has_mark(now, n))
+    }
+
+    /// The map can be left without losing anything: nothing is half done there.
+    pub fn is_settled(&self, world: &World) -> bool {
+        !self.nephew_acts(&world.progress())
     }
 
     /// Something on the map is not kept yet.

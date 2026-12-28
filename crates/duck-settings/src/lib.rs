@@ -138,6 +138,8 @@ settings! {
     /// Donald and the other figures throw shadows in their own shapes, away from the light that shines on them. The game has only a round spot
     /// under Donald, which stays, fainter beside a clear shadow. Off in both to begin with: nothing else costs weak graphics as much.
     Picture Output figure_shadows: bool = false, false;
+    /// The round spot below a figure lies on what is seen there and is round. In the game it is a flat square that sinks into plates and whose edge is seen.
+    Picture Output fitted_spots: bool = false, true;
     /// Texts show a picture of the key or button that the player has in hand, where the game writes the name of a key.
     Picture Output button_pictures: bool = false, true;
     /// Uses the whole screen.
@@ -151,6 +153,8 @@ settings! {
     Sound Output coarse_mixing: bool = true, false;
     /// The music steps back while somebody speaks. In the game it goes on as loud as ever, and can drown the speech.
     Sound Output duck_music: bool = false, true;
+    /// Effects step back, too, while somebody speaks, and speech that was recorded quietly is raised. In the game, machines can be as loud as who stands beside them.
+    Sound Output clear_speech: bool = false, true;
     /// Loudness of everything.
     Sound Personal volume: Volume = Volume::FULL, Volume::FULL;
     /// Loudness of speech, besides the game's own two volumes for effects and music.
@@ -180,11 +184,17 @@ settings! {
     Game Output exact_brightness: bool = false, true;
     /// Seconds, up to 10, that the picture before a level stays, loading included. Any key or button goes on as soon as the level is
     /// there. The game shows it only for as long as it loads, which was seconds in its time and is a moment now.
-    Game Output loading_picture_seconds: Seconds = Seconds(0), Seconds(3);
+    Game Output loading_picture_seconds: Seconds = Seconds(0), Seconds(0);
+    /// Black instead of the picture before a level where it would only flash. If loading takes longer the picture comes, slowly. Counts only while it is
+    /// not kept for a time of its own.
+    Game Output quick_loading_dark: bool = false, true;
     /// Under the options in the game's menu stands MORE, which leads to a page for settings that the game does not have.
     Game Output own_settings_page: bool = false, true;
     /// CONTINUE stands first in the main menu and goes on with the newest kept game, without the list of LOAD.
     Game Output continue_line: bool = false, true;
+    /// Escape opens a page on the plates of a world, too: go on, settings, or to the menu. The game has a menu only in the house, and nothing on the
+    /// plates.
+    Game Output pause_on_plates: bool = false, true;
     /// After a level the game is kept by itself, in a folder of its own and never in the place of a game with a name.
     Game Output save_after_level: bool = false, true;
     /// The jump, and the two first buttons of a pad, end a film, too. In the game only Escape, Return and the action key do.
@@ -311,8 +321,8 @@ mod tests {
 
     #[test]
     fn the_presets_agree_on_what_is_personal() {
-        // Both presets hold the first to the original's 60 Hz. The second is there for the player to turn on.
-        const AGREED: [&str; 2] = ["step_length", "figure_shadows"];
+        // Both presets hold the first to the original's 60 Hz. The others are there for the player to turn on.
+        const AGREED: [&str; 3] = ["step_length", "figure_shadows", "loading_picture_seconds"];
         for e in TABLE {
             let same = e.value(Preset::Original) == e.value(Preset::Modern);
             assert_eq!(same, e.effect == Effect::Personal || AGREED.contains(&e.name), "{}", e.name);

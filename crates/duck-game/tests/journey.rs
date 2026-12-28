@@ -349,6 +349,14 @@ fn the_picture_before_a_level_can_be_kept() {
                 list.vertices.iter().map(|v| v.pos[0]).collect::<Vec<_>>()
             };
             assert_ne!(ends(&mut journey, Some(0.25)), ends(&mut journey, Some(0.5)), "the bar shows the time");
+            assert!(journey.is_loading());
+            let mut last = |loading_darkness| {
+                let mut list = DrawList { loading_darkness, ..DrawList::default() };
+                journey.draw(1.0, &mut list);
+                (list.vertices.len(), list.vertices.last().unwrap().color.0)
+            };
+            let ((as_it_is, _), (dark, color)) = (last(0.0), last(1.0));
+            assert_eq!((dark - as_it_is, color), (4, [0, 0, 0, 255]), "black over all of it");
         }
         play(&mut journey, 1, |_| match step {
             110..118 => Some(HIT),

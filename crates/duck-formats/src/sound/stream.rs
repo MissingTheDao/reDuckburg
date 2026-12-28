@@ -24,13 +24,13 @@ const APM_HEADER: usize = 100;
 /// The header: kind (2), channels (2), rate (4), bytes per second (4), 1 (2), bits per sample (2),
 /// 80 (4), "vs12", size of the file (4), frames (4), start and length of the loop (4 + 4), state
 /// of the decoder at the start and at the start of the loop (28 each), "DATA". No file on the disc
-/// has a loop.
+/// has a loop. All have two channels, but for one that the US edition has inside of banks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Apm<'a> {
     pub rate: u32,
     pub frames: u32,
-    /// Left and right.
-    start: [Channel; 2],
+    /// Left and right, or the only one.
+    start: Vec<Channel>,
     data: &'a [u8],
 }
 
@@ -41,8 +41,9 @@ impl<'a> Apm<'a> {
         if r.u16()? != ADPCM {
             return error(0, "this is not an APM file");
         }
-        if r.u16()? != 2 {
-            return error(2, "only two channels are supported");
+        let channels = usize::from(r.u16()?);
+        if !matches!(channels, 1 | 2) {
+            return error(2, "only one or two channels are supported");
         }
         let rate = r.u32()?;
         r.u32()?; // bytes per second, rounded differently from file to file
@@ -57,6 +58,7 @@ impl<'a> Apm<'a> {
             return error(32, "streams with a loop are not supported");
         }
         let half = r.u32()?;
+        // With one channel this is the only one.
         let right = channel(&mut r)?;
         r.u32()?; // the bytes that the decoder would have at hand; they are the data's first
         let left = channel(&mut r)?;
@@ -65,16 +67,25 @@ impl<'a> Apm<'a> {
             return error(40, "unknown state of the decoder");
         }
         debug_assert_eq!(r.pos(), APM_HEADER);
-        let data = r.take((frames as usize).div_ceil(2) * 2)?;
+        let data = r.take((frames as usize).div_ceil(2) * channels)?;
         r.finish()?;
-        Ok(Self { rate, frames, start: [left, right], data })
+        let start = match channels {
+            2 => vec![left, right],
+            _ if Some(left) == Channel::new(0, 0) => vec![right],
+            _ => return error(56, "a second channel where there is only one"),
+        };
+        Ok(Self { rate, frames, start, data })
     }
 
     pub fn decode(&self) -> Pcm {
         let mut samples = Vec::new();
-        decode(&mut self.start.clone(), self.data, &mut samples);
-        samples.truncate(self.frames as usize * 2);
-        Pcm { rate: self.rate, channels: 2, samples }
+        match self.start[..] {
+            [one] => decode(&mut [one], self.data, &mut samples),
+            [left, right] => decode(&mut [left, right], self.data, &mut samples),
+            _ => unreachable!("parse allows one or two"),
+        }
+        samples.truncate(self.frames as usize * self.start.len());
+        Pcm { rate: self.rate, channels: self.start.len() as u16, samples }
     }
 }
 
@@ -157,6 +168,34 @@ mod tests {
         assert_eq!((pcm.rate, pcm.channels), (22_050, 2));
         assert_eq!(pcm.samples.len(), 6);
         assert_eq!(pcm.samples[..4], [6, 100, 8, 89]);
+    }
+
+    /// Its first decoder is the one of the only channel, and the second one is not used.
+    fn apm_of_one_channel(frames: u32, data: &[u8]) -> Vec<u8> {
+        let mut b = apm(frames, data);
+        b[2] = 1;
+        b[44..48].copy_from_slice(&7u32.to_le_bytes());
+        b[56..68].fill(0);
+        b
+    }
+
+    #[test]
+    fn an_apm_file_of_one_channel_is_decoded() {
+        let file = apm_of_one_channel(3, &[0x70, 0x0F]);
+        let pcm = Apm::parse(&file).unwrap().decode();
+        assert_eq!((pcm.rate, pcm.channels), (22_050, 1));
+        // From 7 on: as in the table of steps, the first code adds 11 and the second one 2.
+        assert_eq!(pcm.samples, [18, 20, 21]);
+        // Two channels would need more, and the second decoder must be as if it had never run.
+        assert!(Apm::parse(&apm(3, &[0x70, 0x0F])).is_err());
+        for at in [2, 48, 56, 60] {
+            let mut altered = file.clone();
+            altered[at] ^= 0xFF;
+            assert!(Apm::parse(&altered).is_err(), "byte {at}");
+        }
+        for length in 0..file.len() {
+            assert!(Apm::parse(&file[..length]).is_err(), "cut to {length}");
+        }
     }
 
     #[test]

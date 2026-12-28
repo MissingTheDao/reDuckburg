@@ -18,6 +18,7 @@
 //! | `can_write` | Whether games could be kept |
 //! | `saves_after_level` | Whether a game is kept by itself; not in older plays, which have no such thing |
 //! | `continues` | The player took CONTINUE, in this step alone |
+//! | `leaves_map` | The player took TO THE MENU on the plates of a world, in this step alone |
 //! | `lost` | Milliseconds before the step for which none was made, for this step alone |
 //! | `ended`, `moved` | Voices: see `VoiceReport` |
 
@@ -94,6 +95,7 @@ impl<W: Write> Recorder<W> {
         field("can_write", cause.can_write.to_string(), before.map(|b| b.0.can_write.to_string()));
         field("saves_after_level", cause.own.saves_after_level.to_string(), Some(before.is_some_and(|b| b.0.own.saves_after_level).to_string()));
         field("continues", cause.own.continues.to_string(), Some("false".into()));
+        field("leaves_map", cause.own.leaves_map.to_string(), Some("false".into()));
         field("lost", cause.lost_ms.to_string(), Some("0".into()));
         for (name, said) in [("ended", &cause.voices.ended), ("moved", &cause.voices.moved_on)] {
             field(name, voices(said), Some("-".into()));
@@ -166,6 +168,7 @@ fn change(cause: &mut StepCause, fields: &str) -> Option<()> {
             "can_write" => cause.can_write = value.parse().ok()?,
             "saves_after_level" => cause.own.saves_after_level = value.parse().ok()?,
             "continues" => cause.own.continues = value.parse().ok()?,
+            "leaves_map" => cause.own.leaves_map = value.parse().ok()?,
             "raw" => {}
             _ => return None,
         }
@@ -198,8 +201,8 @@ impl Play {
             if same < play.steps.len() || play.is_whole {
                 return Err(bad());
             }
-            // What the mixer said was for one step, and so were lost time and CONTINUE.
-            (now.voices, now.lost_ms, now.own.continues) = (VoiceReport::default(), 0, false);
+            // What the mixer said was for one step, and so were lost time and what the player took on our own lines.
+            (now.voices, now.lost_ms, now.own.continues, now.own.leaves_map) = (VoiceReport::default(), 0, false, false);
             play.steps.resize(same, now.clone());
             if is_end {
                 play.is_whole = true;

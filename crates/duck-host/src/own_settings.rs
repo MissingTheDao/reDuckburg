@@ -5,7 +5,7 @@ use duck_seam::{MenuRow, MenuValue};
 use duck_settings::{Seconds, Settings, Volume};
 
 /// Name in the settings, from top to bottom.
-const ROWS: [(MenuRow, &str); 8] = [
+const ROWS: [(MenuRow, &str); 9] = [
     (MenuRow::Speech, "speech_volume"),
     (MenuRow::SofterMusic, "duck_music"),
     (MenuRow::StickCamera, "stick_camera"),
@@ -14,6 +14,7 @@ const ROWS: [(MenuRow, &str); 8] = [
     (MenuRow::SaveAfterLevel, "save_after_level"),
     (MenuRow::LoadingPicture, "loading_picture_seconds"),
     (MenuRow::FigureShadows, "figure_shadows"),
+    (MenuRow::PauseOnPlates, "pause_on_plates"),
 ];
 
 pub fn rows(settings: &Settings) -> Vec<(MenuRow, MenuValue)> {
@@ -26,6 +27,7 @@ pub fn rows(settings: &Settings) -> Vec<(MenuRow, MenuValue)> {
         MenuRow::SaveAfterLevel => MenuValue::Is(settings.save_after_level),
         MenuRow::LoadingPicture => MenuValue::Seconds(settings.loading_picture_seconds.0),
         MenuRow::FigureShadows => MenuValue::Is(settings.figure_shadows),
+        MenuRow::PauseOnPlates => MenuValue::Is(settings.pause_on_plates),
     };
     ROWS.iter().map(|(row, _)| (*row, value(*row))).collect()
 }
@@ -48,6 +50,7 @@ pub fn change(settings: &mut Settings, row: MenuRow, more: bool) {
         MenuRow::SaveAfterLevel => settings.save_after_level ^= true,
         MenuRow::LoadingPicture => settings.loading_picture_seconds = Seconds(to(settings.loading_picture_seconds.0, 1, Seconds::MOST)),
         MenuRow::FigureShadows => settings.figure_shadows ^= true,
+        MenuRow::PauseOnPlates => settings.pause_on_plates ^= true,
     }
 }
 
@@ -64,7 +67,8 @@ mod tests {
 
     #[test]
     fn every_row_changes_its_own_setting_and_back() {
-        let first = Settings::new(Preset::Modern);
+        // A number at its lower end would not change.
+        let first = Settings { loading_picture_seconds: Seconds(3), ..Settings::new(Preset::Modern) };
         for (i, (row, name)) in ROWS.iter().enumerate() {
             let mut s = first.clone();
             change(&mut s, *row, false);

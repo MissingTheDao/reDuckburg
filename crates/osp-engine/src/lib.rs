@@ -34,6 +34,7 @@ mod sight;
 pub mod sound;
 pub mod spawn;
 pub mod steps;
+pub mod spots;
 pub mod text;
 pub mod transform;
 pub mod turn;

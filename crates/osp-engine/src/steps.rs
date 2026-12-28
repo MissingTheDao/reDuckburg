@@ -243,9 +243,11 @@ impl World {
 
     /// For a copy of the world: takes the step with which an actor begins as soon as it is seen. Gives the state in which it is then, or `None` if it takes
     /// itself away. Many scripts only run when somebody looks, and decide only then: a star that Donald has already goes, a checkpoint shows that it was
-    /// reached.
+    /// reached. One that sleeps or rests is woken for it.
     pub fn rehearse(&mut self, node: Id<SceneNode>, game: &mut impl Game) -> Option<Id<State>> {
-        self.standard_mut(node).custom &= !custom::UNSEEN;
+        let standard = self.standard_mut(node);
+        standard.custom &= !custom::UNSEEN;
+        standard.flags = standard.flags & !Standard::FAR | Standard::AWAKE;
         self.step_actor(node, game);
         let actor = &self.actors[self.actor_id(node).index()];
         let is_there = actor.standard.as_ref().is_some_and(|s| s.flags & (Standard::SWITCHED_OFF | Standard::AWAKE) == Standard::AWAKE);

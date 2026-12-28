@@ -17,7 +17,7 @@ pub struct KnownDisc {
     pub files: Vec<KnownFile>,
 }
 
-const LISTS: [&str; 1] = [include_str!("../discs/europe-2003.txt")];
+const LISTS: [&str; 2] = [include_str!("../discs/europe-2003.txt"), include_str!("../discs/usa.txt")];
 
 pub fn discs() -> &'static [KnownDisc] {
     static DISCS: LazyLock<Vec<KnownDisc>> =

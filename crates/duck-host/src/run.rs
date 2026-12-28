@@ -1,11 +1,12 @@
 //! The program's loop: input in, steps, picture and sound out.
 
+use crate::ahead::Ahead;
 use crate::screen;
 use crate::clock::Clock;
 use crate::controls;
 use crate::keep::{self, Answer, Folder, Writer};
 use crate::glyph::Family;
-use crate::hold::Hold;
+use crate::hold::{Dim, Hold};
 use crate::own_settings;
 use crate::prompts::Prompts;
 use crate::patient::Patient;
@@ -44,6 +45,8 @@ pub struct Extras {
     /// For tests: these are pressed in the place of what the real keyboard and pad say.
     pub presses: Vec<Press>,
     pub shots: Option<Shots>,
+    /// Reads the files of the next level before the game does.
+    pub ahead: Option<Ahead>,
 }
 
 /// For tests: the picture after each of these steps, as it goes to the screen, is written into the folder as `<step>.png`.
@@ -79,28 +82,32 @@ pub struct Press {
 pub enum PressOf {
     Key(u8),
     Pad(Family),
+    /// Its button for the menu.
+    Start(Family),
     /// Its cable is pulled out.
     NoPad,
 }
 
-/// What the player holds in a step: scan codes, and the pad if there is one.
+/// What the player holds in a step, or in a turn without one while a page of our own is open: scan codes, and the pad if there is one.
 fn in_hand(presses: &[Press], step: u64) -> (Vec<u8>, Option<(controls::RealPad, Family)>) {
     const MOMENT: u64 = 6;
     let held = presses.iter().find(|p| (p.step..p.step + MOMENT).contains(&step));
     // A pad that was used stays connected.
     let pad = presses.iter().filter(|p| p.step <= step).fold(None, |pad, p| match p.of {
-        PressOf::Pad(family) => Some(family),
+        PressOf::Pad(family) | PressOf::Start(family) => Some(family),
         PressOf::NoPad => None,
         PressOf::Key(_) => pad,
     });
     let pad = pad.map(|family| {
         let mut pad = controls::RealPad::default();
-        if held.is_some_and(|p| matches!(p.of, PressOf::Pad(_))) {
-            pad.press(controls::Part::South);
+        match held.map(|p| p.of) {
+            Some(PressOf::Pad(_)) => pad.press(controls::Part::South),
+            Some(PressOf::Start(_)) => pad.press(controls::Part::Start),
+            _ => {}
         }
         (pad, family)
     });
-    let keys = held.and_then(|p| match p.of { PressOf::Key(key) => Some(key), PressOf::Pad(_) | PressOf::NoPad => None });
+    let keys = held.and_then(|p| match p.of { PressOf::Key(key) => Some(key), PressOf::Pad(_) | PressOf::Start(_) | PressOf::NoPad => None });
     (keys.into_iter().collect(), pad)
 }
 
@@ -375,7 +382,7 @@ pub fn run(
     sound: Sound,
     extras: Extras,
 ) -> Result<Summary, String> {
-    let Extras { most_pictures, player, mut record, runs_on, presses, mut shots } = extras;
+    let Extras { most_pictures, player, mut record, runs_on, presses, mut shots, mut ahead } = extras;
     // The window is made here on the caller's thread and outlives the presenter: locals are dropped in reverse order.
     let (mut window, handles) = unsafe { Window::open(size, settings.fullscreen)? };
     let (w, h) = window.size();
@@ -408,10 +415,15 @@ pub fn run(
     let mut pad_watch = controls::PadWatch::default();
     let mut asked = false;
     let mut hold = Hold::default();
+    let mut dim = Dim::default();
     let mut prompts = Prompts::new(settings);
     let mut done = Summary { screen_hz: window.refresh_rate(), ..Summary::default() };
     let mut shown: Option<Instant> = None;
     let mut is_halted = false;
+    // By a page of our own.
+    let mut is_held = false;
+    // Turns without a step for that, so far.
+    let mut held_turns = 0;
     let mut resized: Option<Instant> = None;
     let mut usual = usual_time(&clock, &mut done, &window);
     crate::tell!("waits for the screen: {}", if settings.wait_for_screen { "yes" } else { "no" });
@@ -475,11 +487,14 @@ pub fn run(
             let mut input = StepInput::default();
             let (mut keys, mut pad) = (window.take_keys(settings.short_presses), window.pad().map(|pad| (pad, window.pad_family())));
             if !presses.is_empty() {
-                (keys, pad) = in_hand(&presses, done.steps);
+                (keys, pad) = in_hand(&presses, done.steps + held_turns);
             }
             prompts.note(&keys, pad.as_ref().map(|(pad, family)| (pad, *family)));
             let now = begin.elapsed().as_secs_f64();
             if hold.waits(now, game.loading(), settings.loading_picture_seconds.0.into(), &mut keys, pad.as_mut().map(|(pad, _)| pad)) {
+                continue;
+            }
+            if ahead.as_mut().is_some_and(|ahead| ahead.waits(game.next_level())) {
                 continue;
             }
             if let Some((seconds, by_press)) = hold.ended() {
@@ -502,13 +517,14 @@ pub fn run(
                 }
                 controls::apply_pad(&mut input, &pad, &mut pad_memory, settings.pad_layout, settings.stick_rest, settings.stick_camera);
             }
-            let mut own = Own { continues: false, saves_after_level: settings.save_after_level && keeper.is_some() };
-            if settings.own_settings_page || settings.continue_line {
+            let mut own = Own { saves_after_level: settings.save_after_level && keeper.is_some(), ..Own::default() };
+            if settings.own_settings_page || settings.continue_line || settings.pause_on_plates {
                 let rows = settings.own_settings_page.then(|| own_settings::rows(settings));
                 let line = if game.can_continue() { MenuLine::Ready { begins: true } } else { MenuLine::Faint };
-                let menu = OwnMenu { rows: rows.as_deref(), continues: Some(line).filter(|_| settings.continue_line) };
+                let menu = OwnMenu { rows: rows.as_deref(), continues: Some(line).filter(|_| settings.continue_line), on_plates: settings.pause_on_plates };
                 let (wish, sounds) = game.hear_menu(&mut input, &menu);
                 own.continues = wish == Some(MenuWish::Continue);
+                own.leaves_map = wish == Some(MenuWish::LeaveMap);
                 if let Some(MenuWish::Change { row, more }) = wish {
                     own_settings::change(settings, row, more);
                     voices.change_settings(settings);
@@ -516,6 +532,18 @@ pub fn run(
                     keeper.iter().for_each(|k| k.writer.settings(vec![own_settings::kept(settings, row)]));
                 }
                 voices.step(&sounds).iter().for_each(|problem| crate::tell!("sound: {problem:?}"));
+                let was_held = std::mem::replace(&mut is_held, game.is_held());
+                if is_held != was_held {
+                    crate::tell!("{:.2} s, step {}: {}", begin.elapsed().as_secs_f64(), done.steps, if is_held { "our page halts the game" } else { "the game goes on" });
+                    // The sound of the cursor is ours.
+                    voices.hold(is_held.then_some(OWN_VOICE));
+                    // No time has passed for the game.
+                    clock.resume();
+                }
+                if is_held {
+                    held_turns += 1;
+                    continue;
+                }
             }
             // After the menu: a press that was for one of its lines is no jump.
             if settings.early_jump {
@@ -617,8 +645,10 @@ pub fn run(
         }
         crate::wish(&mut list, settings);
         list.loading = hold.share(begin.elapsed().as_secs_f64(), settings.loading_picture_seconds.0.into());
+        let may_flash = settings.quick_loading_dark && settings.loading_picture_seconds.0 == 0;
+        list.loading_darkness = dim.darkness(begin.elapsed().as_secs_f64(), may_flash && game.is_loading());
         list.buttons = prompts.show(&presenter.gpu, &mut renderer, settings.pad_layout);
-        game.draw(turn.blend, &mut list);
+        game.draw(if game.is_held() { 1.0 } else { turn.blend }, &mut list);
         renderer.draw(&presenter.gpu, &list, presenter.size());
         let drawn = Instant::now();
         done.work.note((drawn - started).as_secs_f32() * 1000.0);
@@ -665,7 +695,7 @@ pub fn run(
     if let (Some(keeper), None) = (&keeper, &broken) {
         // Without a picture and without a sound, and no part of the play that is recorded: the player has already gone.
         let begin = Instant::now();
-        let own = Own { continues: false, saves_after_level: settings.save_after_level };
+        let own = Own { saves_after_level: settings.save_after_level, ..Own::default() };
         let cause = StepCause {
             input: StepInput::default(),
             step_ms: 16,

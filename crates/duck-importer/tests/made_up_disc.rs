@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::{both, long, raw_image, record};
-use duck_importer::disc::{Disc, DiscError, SECTOR};
+use common::{both, long, raw_image, raw_image_of_mode_2, record};
+use duck_importer::disc::{edc, Disc, DiscError, SECTOR};
 use duck_importer::iso::{self, FileEntry};
 use duck_importer::{extract, identify, sha1, Edition, ImportError};
 use std::io::Cursor;
@@ -49,9 +49,9 @@ fn open(image: Vec<u8>) -> Disc<Cursor<Vec<u8>>> {
 }
 
 #[test]
-fn both_layouts_give_the_same_files() {
+fn all_layouts_give_the_same_files() {
     let plain = plain_image();
-    for image in [raw_image(&plain), plain] {
+    for image in [raw_image(&plain), raw_image_of_mode_2(&plain), plain] {
         let listing = iso::list(&mut open(image)).unwrap();
         assert_eq!(listing.volume, "TESTDISC");
         assert_eq!(
@@ -85,6 +85,35 @@ fn one_flipped_bit_is_found_in_its_sector() {
     image[22 * 2352 + 16] ^= 1;
     let result = identify(&mut open(image), editions);
     assert!(matches!(result, Err(ImportError::Disc(DiscError::BadSector(22)))));
+}
+
+#[test]
+fn sectors_of_mode_2_are_checked_as_well() {
+    let good = raw_image_of_mode_2(&plain_image());
+    let editions = known(&good);
+    assert_eq!(identify(&mut open(good.clone()), editions).unwrap().name, "Test");
+    assert_eq!(open(good.clone()).first_bad_sector().unwrap(), None);
+    // A byte of the sync pattern, of the address, the mode, the kind of content, the content's first and last byte, and the checksum.
+    for at in [5, 13, 15, 18, 24, 24 + SECTOR - 1, 24 + SECTOR] {
+        let mut image = good.clone();
+        image[22 * 2352 + at] ^= 1;
+        assert_eq!(open(image).first_bad_sector().unwrap(), Some(22), "byte {at}");
+    }
+    // Sound or film has more bytes in a sector, and nothing of the game is in one.
+    let mut image = good.clone();
+    let sector = &mut image[22 * 2352..][..2352];
+    (sector[18], sector[22]) = (0x28, 0x28);
+    let sum = edc(&sector[16..24 + SECTOR]);
+    sector[24 + SECTOR..][..4].copy_from_slice(&sum.to_le_bytes());
+    assert_eq!(open(image).first_bad_sector().unwrap(), Some(22));
+    // The last sectors of a disc may be empty, their checksum, too.
+    let mut image = good;
+    image[25 * 2352 + 16..].fill(0);
+    assert_eq!(open(image).first_bad_sector().unwrap(), None);
+    // Another mode is no disc of files.
+    let mut image = raw_image(&plain_image());
+    image[15] = 0;
+    assert!(matches!(Disc::open(Cursor::new(image)), Err(DiscError::NotAnImage(_))));
 }
 
 #[test]

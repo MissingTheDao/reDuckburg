@@ -154,20 +154,21 @@ impl World {
 
     /// Whether an actor of a sector only has no limbs because the game's own camera has not seen it, and a wider picture with this sight shows where it is.
     ///
+    /// So it is, too, with one that sleeps because the hero is not near its sector yet, and with one that rests while he is farther away than its own limit.
+    /// Those limits are 20 and more, and the game's own picture reaches about 10 to each side: where it stands in that picture he is near enough.
+    ///
     /// In the step in which that camera begins to see it, it still has none: they come with the next one. So this does not ask whether it is seen.
     pub(crate) fn waits_to_be_seen(&self, actor: Id<SceneNode>, sector: Id<SceneNode>, sight: &Sight) -> bool {
-        const HERE: u8 = Standard::ACTIVE | Standard::AWAKE;
         let Some(standard) = self.standard_of(actor) else { return false };
         let node = &self.nodes[actor.index()];
         let has = |bits: u32| standard.custom & bits != 0;
-        let is_here = standard.flags & (HERE | Standard::SWITCHED_OFF) == HERE && node.flags & node_flag::LEFT_OUT == 0 && node.drawing & surface::IS_ACTOR != 0;
-        // The hero is too far away: that takes the limbs from those in the middle, too.
-        let is_far = has(custom::HIDDEN_WHEN_FAR) && standard.flags & Standard::FAR != 0;
+        // One that is set up anew on waking can look otherwise then.
+        let is_ready = standard.flags & Standard::AWAKE != 0 || standard.goes != 0;
+        let is_here = standard.flags & (Standard::ACTIVE | Standard::SWITCHED_OFF) == Standard::ACTIVE && is_ready && node.flags & node_flag::LEFT_OUT == 0 && node.drawing & surface::IS_ACTOR != 0;
         let ends_at = Some(self.sector(sector).ends_at).filter(|end| *end != 0.0);
         is_here
             && node.child_count == 0
             && has(custom::NO_LIMBS_UNSEEN | custom::STILL_UNSEEN)
-            && !is_far
             && self.is_seen(actor, sight, Within::default(), standard.seen_until(ends_at))
     }
 

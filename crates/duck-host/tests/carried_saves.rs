@@ -59,7 +59,7 @@ fn continue_goes_on_with_the_newest_of_its_own() {
             input.press_key(RETURN);
         }
         let line = if game.can_continue() { MenuLine::Ready { begins: true } } else { MenuLine::Faint };
-        let (wish, _) = game.hear_menu(&mut input, &OwnMenu { rows: None, continues: Some(line) });
+        let (wish, _) = game.hear_menu(&mut input, &OwnMenu { rows: None, continues: Some(line), ..OwnMenu::default() });
         let mut cause = StepCause { input, step_ms: 16, picture: 1.0 / 60.0, lost_ms: 0, voices: VoiceReport::default(), now: Default::default(), can_write: true, own: Default::default() };
         cause.own.continues = wish == Some(MenuWish::Continue);
         asked += usize::from(cause.own.continues);

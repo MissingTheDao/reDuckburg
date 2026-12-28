@@ -42,7 +42,7 @@ fn entries() -> impl Iterator<Item = Entry> {
     PLACES.lines().filter(|l| !l.starts_with('#')).map(|l| entry(l).unwrap_or_else(|| panic!("a line of the list of places: {l}")))
 }
 
-/// The places in the texts of all languages. A text that is not as the list knows it, as in another edition, has none.
+/// The places in the texts of all languages. A text that is not as the list knows it, as in an edition that nobody has looked at, has none.
 pub fn of_the_texts(world: &World) -> Prompts {
     let known = |e: Entry| {
         let id = (*world.languages.get(e.language)?.get(e.number)?)?;

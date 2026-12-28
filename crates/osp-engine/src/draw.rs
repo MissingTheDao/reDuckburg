@@ -14,6 +14,10 @@ pub type Mat34 = [[f32; 4]; 3];
 
 pub const IDENTITY: Mat34 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
 
+pub fn transform(m: &Mat34, p: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|r| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3])
+}
+
 /// A texture of the loaded level, as numbered by the level loader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TextureId(pub u32);
@@ -210,6 +214,15 @@ impl Fills {
     }
 }
 
+/// Parts of the plates that take one from place to place, below their glass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlatePart {
+    /// The dark ground. It is always there.
+    Ground,
+    /// It turns while the plate is open. What stands over it stands over a hole.
+    Vortex,
+}
+
 /// One run of triangles with one material.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -221,6 +234,12 @@ pub struct Item {
     pub edge: f32,
     /// Shadows of figures fall on it.
     pub takes_shadows: bool,
+    /// The round spots of figures can lie on it, see [`crate::spots`].
+    pub is_ground: bool,
+    /// What of a plate it is, if any: see [`crate::spots`].
+    pub plate: Option<PlatePart>,
+    /// If it is sorted: after everything whose farthest corner is at this view depth or beyond it, wherever its own corners are.
+    pub sorts_after: Option<f32>,
     /// Whether it only shows where nothing solid of the others is.
     pub fills: Fills,
 }
@@ -271,6 +290,8 @@ pub struct DrawList {
     pub whole_figures: bool,
     /// How far the bar before a level has grown, as a share of 1. `None`: as far as the level is read.
     pub loading: Option<f32>,
+    /// How dark the picture before a level is, from 0, as it is, to 1, black.
+    pub loading_darkness: f32,
     /// Another one: particles from the first picture of a level on. The game only notes the time for them there, and shows none.
     pub early_particles: bool,
     /// Another one: rooms at the sides that the game does not draw, because only a wide picture shows them.
@@ -280,6 +301,16 @@ pub struct DrawList {
     pub figure_shadows: Vec<FigureShadow>,
     /// For what is pushed from now on: shadows of figures fall on it.
     pub takes_shadows: bool,
+    /// For what is pushed from now on: see [`Item::is_ground`].
+    pub is_ground: bool,
+    /// For what is pushed from now on: see [`Item::plate`].
+    pub plate: Option<PlatePart>,
+    /// For what is pushed from now on: see [`Item::sorts_after`].
+    pub sorts_after: Option<f32>,
+    /// A wish of the host: the round spots of figures are laid on what is drawn there, and fade towards their edge.
+    pub fitted_spots: bool,
+    /// Filled while drawing, and laid at the end of a view.
+    pub spots: Vec<crate::spots::Spot>,
     /// For what is pushed from now on.
     pub fills: Fills,
     /// Another one: these are shown where a text names a button. `None`: texts are as the game has them.
@@ -321,6 +352,10 @@ impl DrawList {
         self.shown.clear();
         self.figure_shadows.clear();
         self.takes_shadows = false;
+        self.is_ground = false;
+        self.plate = None;
+        self.sorts_after = None;
+        self.spots.clear();
         self.fills = Fills::default();
         self.sight = None;
         self.edge = 0.0;
@@ -364,7 +399,7 @@ impl DrawList {
         let start = self.indices.len() as u32;
         self.vertices.extend_from_slice(vertices);
         self.indices.extend(triangles.iter().flatten().map(|&i| base + u32::from(i)));
-        view.items.push(Item { space, material, indices: start..self.indices.len() as u32, edge: self.edge, takes_shadows: self.takes_shadows, fills: self.fills });
+        view.items.push(Item { space, material, indices: start..self.indices.len() as u32, edge: self.edge, takes_shadows: self.takes_shadows, is_ground: self.is_ground, plate: self.plate, sorts_after: self.sorts_after, fills: self.fills });
     }
 }
 

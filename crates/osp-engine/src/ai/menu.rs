@@ -3,7 +3,7 @@
 use super::*;
 use crate::effects::{Answer, Effects, Trembling};
 use crate::math::mul;
-use crate::session::{Departure, Destination, Game};
+use crate::session::{Destination, Game};
 use crate::sound::Slider;
 
 /// Bit 6 of the number for procedure 58: it is about something else then. No level does that.
@@ -42,12 +42,7 @@ impl Machine<'_> {
                     return Err(ScriptError::OutOfRange);
                 }
                 let to = Destination::from_name(name);
-                if std::mem::take(&mut self.world.session.begins_anew) {
-                    self.world.forget_everything();
-                }
-                self.world.session.departure = Some(Departure { to, keeps_progress: id == 86 });
-                // The last wish counts, see `World::end_after_step`.
-                self.world.play.begins_again = false;
+                self.world.wish_to_leave(to, id == 86);
                 Ok(next)
             }
             // From now on the script moves one limb, or all of them; or the animation again.

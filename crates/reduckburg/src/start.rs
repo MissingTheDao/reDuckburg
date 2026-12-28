@@ -5,8 +5,9 @@ use duck_formats::video::LANGUAGES;
 use duck_game::between::Sources;
 use duck_game::disk::Found;
 use duck_game::journey::{first_passage, Journey, Start, FIRST_LEVEL};
-use duck_game::level_start::read_from;
+use duck_game::level_start::{files_of, find_in, read_from};
 use duck_game::recorded_start;
+use duck_host::ahead::{Ahead, Shelf};
 use duck_host::keep::{self, Entry, Folder};
 use duck_host::patient::Patient;
 use duck_host::record::Recorder;
@@ -19,6 +20,7 @@ use retro_wgpu::Backend;
 use std::fs::File;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The window before the player chose one.
@@ -73,14 +75,17 @@ pub fn keep_choice(folder: &Folder, preset: Preset, language: Option<u8>) -> std
     folder.write_settings(&lines)
 }
 
-fn journey(data: &Path, seed: u32, start: Start) -> Result<Journey, String> {
+fn journey(data: &Path, seed: u32, start: Start, shelf: Shelf) -> Result<Journey, String> {
     let textures = read_from(data, "Textures.cnt")?;
     let beside = data.parent().unwrap_or(Path::new(".")).to_path_buf();
     let folder = data.to_path_buf();
     let gaps = Rc::new(Gaps::new(discs()));
     let of_films = gaps.clone();
     let sources = Sources {
-        data: Box::new(move |path| gaps.read(&folder, path, &format!("Data/{path}"))),
+        data: Box::new(move |path| {
+            let ready = find_in(&folder, path).ok().and_then(|path| shelf.take(&path));
+            ready.map_or_else(|| gaps.read(&folder, path, &format!("Data/{path}")), Ok)
+        }),
         // Found in any spelling, as everything below the data folder is.
         films: Box::new(move |path| {
             let path = format!("Donald/{path}");
@@ -167,8 +172,11 @@ pub fn play(data: &Path, folder: Folder, asked: Asked, record: Option<&Path>) ->
     let start = start(&settings, found);
     let player = Player { folder, languages: LANGUAGES.iter().map(|l| l.to_lowercase()).collect(), sizes: start.screen.sizes.clone(), is_there: true };
     let record = record.and_then(|file| recorder(file, &settings, seed, &start));
-    let mut game = journey(data, seed, start).map_err(|why| Fault { why, is_of_files: true })?;
-    let done = run(&mut game, &mut settings, SIZE, Backend::Vulkan, Sound::Device, Extras { player: Some(player), record, ..Extras::default() });
+    let shelf = Shelf::default();
+    let mut game = journey(data, seed, start, shelf.clone()).map_err(|why| Fault { why, is_of_files: true })?;
+    let files = data.to_path_buf();
+    let ahead = Ahead::new(Arc::new(move |level, with_picture| files_of(&files, level, with_picture)), shelf);
+    let done = run(&mut game, &mut settings, SIZE, Backend::Vulkan, Sound::Device, Extras { player: Some(player), record, ahead: Some(ahead), ..Extras::default() });
     // Only the game itself, in the middle of which a file can be missing, says that it cannot go on.
     let done = done.map_err(|why| Fault { is_of_files: why.starts_with(CANNOT_GO_ON), why })?;
     say(&done);

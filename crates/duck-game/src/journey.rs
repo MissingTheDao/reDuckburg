@@ -2,13 +2,14 @@
 
 use crate::between::{dark, Between, Passed, Sources};
 use crate::disk::{Disk, Found, PlayerSettings};
+use crate::extra_lines::plates;
 use crate::language_page::{self, Passing};
 use crate::level_start::StartError;
 use crate::loading::Film;
 use crate::own_saves::{Continues, OwnSaves, Sign};
 use crate::sounds::{load, LevelSounds};
 use crate::visit::Visit;
-use duck_seam::{FileChange, Game, Loading, MenuSettings, MenuWish, OwnMenu, StepCause, StepInput, Stepped};
+use duck_seam::{FileChange, Game, Loading, MenuSettings, MenuWish, NextLevel, OwnMenu, StepCause, StepInput, Stepped};
 use osp_engine::draw::DrawList;
 use osp_engine::progress::Passage;
 use osp_engine::random::Random;
@@ -211,6 +212,15 @@ impl Journey {
         world.session.departure = Some(Departure { to: Destination::Level(MAP.into()), keeps_progress: false });
     }
 
+    /// From the plates of a world to the menu, as from the house. Before the player's games are looked after: what was won and is not kept yet is kept then.
+    fn leave_map(&mut self) {
+        let is_on_map = self.is_in(MAP);
+        let Place::Level(level) = &mut self.place else { return };
+        if is_on_map && self.own_saves.is_settled(level.stage().world()) && level.stage().world().session.departure.is_none() {
+            plates::leave(level.world_mut());
+        }
+    }
+
     /// After a step in a level: what became of the player's games, and whether one has to be kept.
     fn look_after_games(&mut self, cause: &StepCause) {
         let (is_on_map, is_in_credits) = (self.is_in(MAP), self.is_in(CREDITS));
@@ -278,6 +288,9 @@ impl Journey {
                 }
                 if cause.own.continues {
                     self.continue_game();
+                }
+                if cause.own.leaves_map {
+                    self.leave_map();
                 }
                 self.look_after_games(cause);
                 let Place::Level(level) = &mut self.place else { unreachable!("nobody has left it") };
@@ -351,10 +364,19 @@ impl Game for Journey {
     }
 
     fn hear_menu(&mut self, input: &mut StepInput, menu: &OwnMenu) -> (Option<MenuWish>, Vec<VoiceCommand>) {
+        let is_on_map = self.is_in(MAP);
         match &mut self.place {
-            Place::Level(level) => level.hear_menu(input, menu),
+            Place::Level(level) => {
+                let can_leave = is_on_map && self.own_saves.is_settled(level.stage().world());
+                let (wish, sounds) = if is_on_map { level.hear_plates(input, menu, can_leave) } else { (None, vec![]) };
+                if level.is_held() || wish.is_some() { (wish, sounds) } else { level.hear_menu(input, menu) }
+            }
             Place::Between(_) => (None, vec![]),
         }
+    }
+
+    fn is_held(&self) -> bool {
+        self.level().is_some_and(Visit::is_held)
     }
 
     fn hear_jump(&mut self, input: &mut StepInput) {
@@ -377,6 +399,17 @@ impl Game for Journey {
             // Without a name there was no level yet: the program has just started.
             Place::Between(between) if !self.name.is_empty() => between.loading(),
             _ => Loading::No,
+        }
+    }
+
+    fn is_loading(&self) -> bool {
+        matches!(&self.place, Place::Between(between) if between.is_loading())
+    }
+
+    fn next_level(&self) -> Option<NextLevel<'_>> {
+        match &self.place {
+            Place::Between(between) => between.reads_next(),
+            Place::Level(_) => None,
         }
     }
 

@@ -1,7 +1,8 @@
 //! The disc image as a row of 2048-byte sectors.
 //!
 //! Two layouts are accepted: the raw dump (`.bin`), where each sector is stored with its sync
-//! pattern, header, checksum and error correction in 2352 bytes, and the plain `.iso`.
+//! pattern, header, checksum and error correction in 2352 bytes, and the plain `.iso`. The sectors of a raw dump are of mode 1
+//! or 2: that depends on the edition.
 
 use std::fmt;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -55,10 +56,19 @@ pub type Result<T> = std::result::Result<T, DiscError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
-    /// 2352 bytes per sector, mode 1.
-    Raw,
+    /// 2352 bytes per sector, all of them of the same mode.
+    Raw(Mode),
     /// 2048 bytes per sector.
     Plain,
+}
+
+/// How the bytes of a raw sector are divided (ECMA-130, 14, and for the second one the CD-ROM XA specification).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Header, content, checksum of both.
+    One,
+    /// Header, eight bytes on the kind of the content, content, checksum of these two. Only the form for files is read.
+    Two,
 }
 
 pub struct Disc<F> {
@@ -77,13 +87,10 @@ impl<F: Read + Seek> Disc<F> {
         }
         file.read_exact(&mut start)?;
         let layout = if start[..12] == SYNC {
-            if start[15] != 1 {
-                return Err(DiscError::NotAnImage(format!(
-                    "its first track is of mode {}, this game's disc is mode 1",
-                    start[15]
-                )));
-            }
-            Layout::Raw
+            let mode = Mode::of(start[15]).ok_or_else(|| {
+                DiscError::NotAnImage(format!("its first track is of mode {}, this game's discs are of mode 1 or 2", start[15]))
+            })?;
+            Layout::Raw(mode)
         } else {
             let mut mark = [0; 6];
             file.seek(SeekFrom::Start(16 * SECTOR as u64))?;
@@ -123,10 +130,7 @@ impl<F: Read + Seek> Disc<F> {
         for ((number, stored), chunk) in (first..).zip(all.chunks(size)).zip(out.chunks_mut(SECTOR)) {
             let user = match self.layout {
                 Layout::Plain => stored,
-                Layout::Raw => {
-                    check_raw_sector(number, stored)?;
-                    &stored[16..16 + SECTOR]
-                }
+                Layout::Raw(mode) => content_of_raw_sector(number, mode, stored)?,
             };
             chunk.copy_from_slice(&user[..chunk.len()]);
         }
@@ -164,26 +168,57 @@ impl<F: Read + Seek> Disc<F> {
 impl Layout {
     fn stored_size(self) -> usize {
         match self {
-            Self::Raw => RAW,
+            Self::Raw(_) => RAW,
             Self::Plain => SECTOR,
         }
     }
 }
 
-fn check_raw_sector(number: u32, stored: &[u8]) -> Result<()> {
+impl Mode {
+    fn of(number: u8) -> Option<Self> {
+        match number {
+            1 => Some(Self::One),
+            2 => Some(Self::Two),
+            _ => None,
+        }
+    }
+
+    /// Where the content begins.
+    fn content(self) -> usize {
+        match self {
+            Self::One => 16,
+            Self::Two => 24,
+        }
+    }
+
+    /// Where that begins which the checksum behind the content belongs to.
+    fn checked(self) -> usize {
+        match self {
+            Self::One => 0,
+            Self::Two => 16,
+        }
+    }
+}
+
+/// The content of a sector whose header and checksum are right.
+fn content_of_raw_sector(number: u32, mode: Mode, stored: &[u8]) -> Result<&[u8]> {
+    /// In mode 2, a bit of the third byte before the content: the sector is of the other form, with more content and without error correction.
+    const OTHER_FORM: u8 = 0x20;
     let bcd = |v: u32| (v / 10 * 16 + v % 10) as u8;
     // The address in the header counts from two seconds before the first sector, 75 per second.
     let time = number + 150;
     let address = [bcd(time / 75 / 60), bcd(time / 75 % 60), bcd(time % 75)];
-    let checksum = u32::from_le_bytes(stored[2064..2068].try_into().expect("four bytes"));
+    let end = mode.content() + SECTOR;
+    let checksum = u32::from_le_bytes(stored[end..end + 4].try_into().expect("four bytes"));
     if stored[..12] != SYNC
         || stored[12..15] != address
-        || stored[15] != 1
-        || edc(&stored[..2064]) != checksum
+        || Mode::of(stored[15]) != Some(mode)
+        || mode == Mode::Two && stored[18] & OTHER_FORM != 0
+        || edc(&stored[mode.checked()..end]) != checksum
     {
         return Err(DiscError::BadSector(number));
     }
-    Ok(())
+    Ok(&stored[mode.content()..end])
 }
 
 /// The CD-ROM error detection code (ECMA-130, 14.3), a reflected CRC-32 with its own polynomial.

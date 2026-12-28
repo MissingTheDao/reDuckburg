@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{image_of, raw_image};
+use common::{image_of, raw_image, raw_image_of_mode_2};
 use duck_importer::known::{discs, KnownDisc, KnownFile};
 use duck_importer::report;
 use duck_importer::sha1::{hex, Digest, Sha1};
@@ -140,12 +140,15 @@ fn every_kind_of_source_gives_the_same_folder() {
     let scratch = Scratch::new("kinds");
     let image = image_of(&files());
     let cue = b"FILE \"C:\\dumps\\RAW.BIN\" BINARY\r\n  TRACK 01 MODE1/2352\r\n";
+    let cue_of_mode_2 = b"FILE \"mode 2.bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\n";
     // As another system may show the names.
     let other_case = files().into_iter().map(|(path, content)| (path.to_uppercase(), content)).collect();
     let sources = [
         Source::Image(scratch.put("plain.iso", &image)),
         Source::Image(scratch.put("Raw.bin", &raw_image(&image))),
         Source::Image(scratch.put("raw.cue", cue)),
+        Source::Image(scratch.put("Mode 2.bin", &raw_image_of_mode_2(&image))),
+        Source::Image(scratch.put("mode 2.cue", cue_of_mode_2)),
         Source::Folder(scratch.folder("disc", &files())),
         Source::Folder(scratch.folder("upper", &other_case)),
         // Some choose a folder inside.
@@ -544,7 +547,7 @@ fn the_real_disc() {
         let begun = std::time::Instant::now();
         let found = look_at(&source).unwrap();
         println!("{name}: {found:?}, looked at in {:?}", begun.elapsed());
-        assert_eq!(found.edition, discs()[0].name);
+        assert!(discs().iter().any(|disc| disc.name == found.edition));
         let target = scratch.0.join(name);
         let begun = std::time::Instant::now();
         let mut longest = std::time::Duration::ZERO;

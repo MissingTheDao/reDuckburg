@@ -7,13 +7,15 @@
 pub mod law;
 pub mod original;
 mod rate;
+mod speech;
 
 use duck_seam::Sound;
 use duck_settings::Settings;
 use original::{Table, Tune, SLOTS};
 use osp_engine::voice::{Fixed, Listener, SoundId, VoiceCommand, VoiceId, VoiceParams, VoiceReport};
+use speech::Recorded;
 use retro_audio::{Channels, Engine, EngineConfig, Mixer, PanLaw, PlayOptions, SoundBuffer, StreamSource, Volume};
-use std::collections::{HashSet, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 pub use retro_audio;
@@ -40,7 +42,8 @@ struct Voice {
     params: VoiceParams,
     priority: i32,
     paused: bool,
-    is_speech: bool,
+    /// If it is speech.
+    speech: Option<Recorded>,
     /// Only with the shared mixer.
     handle: Option<retro_audio::VoiceId>,
     /// What follows, in the shared mixer. Its stream takes the parts from here; for a sound that is no stream they start when
@@ -71,18 +74,22 @@ enum Mixing {
     Shared,
 }
 
-/// How far the music has stepped back for speech.
+/// How far everything else has stepped back for speech.
 #[derive(Default)]
 struct Duck {
-    is_wanted: bool,
-    /// Decibels.
+    /// By so many decibels at the most.
+    music: f32,
+    effects: f32,
+    /// How much of the way, from 0 to 1.
     down: f32,
     /// Seconds since somebody spoke; `None` if nobody did since the level began.
     silent_for: Option<f32>,
 }
 
 impl Duck {
-    const DEPTH: f32 = 8.0;
+    const MUSIC: f32 = 8.0;
+    /// Of both. In Gyro's house his machines are as loud as the nephew who speaks there; with this he stands 8 dB or more above music and machines together.
+    const FOR_CLEAR_SPEECH: f32 = 10.0;
     /// Seconds for the whole way.
     const DOWN: f32 = 0.25;
     const UP: f32 = 1.0;
@@ -93,13 +100,14 @@ impl Duck {
         /// The game makes 60 steps in a second.
         const STEP: f32 = 1.0 / 60.0;
         self.silent_for = if speaks { Some(0.0) } else { self.silent_for.map(|s| s + STEP) };
-        let is_down = self.is_wanted && self.silent_for.is_some_and(|s| s < Self::HOLD);
-        let way = if is_down { Self::DEPTH * STEP / Self::DOWN } else { -Self::DEPTH * STEP / Self::UP };
-        self.down = (self.down + way).clamp(0.0, Self::DEPTH);
+        let is_down = self.silent_for.is_some_and(|s| s < Self::HOLD);
+        let way = if is_down { STEP / Self::DOWN } else { -STEP / Self::UP };
+        self.down = (self.down + way).clamp(0.0, 1.0);
     }
 
-    fn gain(&self) -> f32 {
-        10.0f32.powf(-self.down / 20.0)
+    /// The factor for what goes down by so many decibels.
+    fn gain(&self, depth: f32) -> f32 {
+        10.0f32.powf(-self.down * depth / 20.0)
     }
 }
 
@@ -108,13 +116,17 @@ pub struct Voices {
     mixing: Mixing,
     sounds: HashMap<SoundId, (Tune, u8)>,
     /// Those of `sounds` that are speech.
-    spoken: HashSet<SoundId>,
+    spoken: HashMap<SoundId, Recorded>,
     speech_volume: f32,
+    /// Speech that was recorded quietly is raised.
+    raises_speech: bool,
     duck: Duck,
     slots: Vec<Option<Voice>>,
     listener: Listener,
     paused: bool,
     halted: bool,
+    /// All but this one are held: see [`Voices::hold`].
+    held_but: Option<VoiceId>,
     said: VoiceReport,
     /// Voices mixed at once.
     limit: usize,
@@ -208,13 +220,15 @@ impl Voices {
             engine,
             mixing: Mixing::Shared,
             sounds: HashMap::new(),
-            spoken: HashSet::new(),
+            spoken: HashMap::new(),
             speech_volume: 1.0,
+            raises_speech: false,
             duck: Duck::default(),
             slots: vec![],
             listener: Listener { pos: nothing, side },
             paused: false,
             halted: false,
+            held_but: None,
             said: VoiceReport::default(),
             limit: 0,
         };
@@ -234,7 +248,13 @@ impl Voices {
     pub fn change_settings(&mut self, settings: &Settings) {
         self.limit = settings.voices.count();
         self.speech_volume = settings.speech_volume.gain();
-        self.duck.is_wanted = settings.duck_music;
+        self.raises_speech = settings.clear_speech;
+        self.duck.effects = if settings.clear_speech { Duck::FOR_CLEAR_SPEECH } else { 0.0 };
+        self.duck.music = match (settings.duck_music, settings.clear_speech) {
+            (false, _) => 0.0,
+            (true, false) => Duck::MUSIC,
+            (true, true) => Duck::FOR_CLEAR_SPEECH,
+        };
         if let Mixing::Original(table) = &self.mixing {
             table.lock().unwrap().limit = self.limit;
         }
@@ -265,7 +285,10 @@ impl Voices {
             streamed: sound.streamed,
         };
         self.sounds.insert(id, (tune, sound.volume));
-        if sound.spoken { self.spoken.insert(id) } else { self.spoken.remove(&id) };
+        self.spoken.remove(&id);
+        if sound.spoken {
+            self.spoken.insert(id, Recorded::of(&sound.samples, channels, sound.rate));
+        }
         if sound.streamed && !sound.spoken && matches!(self.mixing, Mixing::Shared) {
             self.join_rates(channels == 2);
         }
@@ -278,7 +301,7 @@ impl Voices {
     fn join_rates(&mut self, stereo: bool) {
         let spoken = &self.spoken;
         let is_music = |(other, (tune, _)): &(&SoundId, &mut (Tune, u8))| {
-            tune.streamed && tune.stereo == stereo && !spoken.contains(other)
+            tune.streamed && tune.stereo == stereo && !spoken.contains_key(other)
         };
         let mut all: Vec<&mut Tune> = self.sounds.iter_mut().filter(is_music).map(|(_, (tune, _))| tune).collect();
         let highest = all.iter().map(|tune| tune.rate).max().expect("the one that was loaded");
@@ -290,7 +313,7 @@ impl Voices {
         self.stop_all();
         self.sounds.clear();
         self.spoken.clear();
-        self.duck = Duck { is_wanted: self.duck.is_wanted, ..Duck::default() };
+        self.duck = Duck { music: self.duck.music, effects: self.duck.effects, ..Duck::default() };
     }
 
     fn silence(&mut self, slot: usize) {
@@ -351,7 +374,7 @@ impl Voices {
             }
         }
         let speaks = !self.paused && self.slots.iter().flatten().any(|v| {
-            v.is_speech && !v.paused && law::heard(&v.params, &self.listener).volume > original::TOO_QUIET
+            v.speech.is_some() && !self.is_held(v) && law::heard(&v.params, &self.listener).volume > original::TOO_QUIET
         });
         self.duck.step(speaks);
         self.apply();
@@ -364,6 +387,17 @@ impl Voices {
         self.halted = halted;
         self.apply();
         self.engine.update();
+    }
+
+    /// Holds every voice but one, as the game does in its own pause, or lets them go again. What the game itself paused stays paused afterwards.
+    pub fn hold(&mut self, but: Option<VoiceId>) {
+        self.held_but = but;
+        self.apply();
+        self.engine.update();
+    }
+
+    fn is_held(&self, voice: &Voice) -> bool {
+        voice.paused || self.held_but.is_some_and(|but| but != voice.id)
     }
 
     fn is_silent(&self) -> bool {
@@ -396,7 +430,7 @@ impl Voices {
                 None
             }
         };
-        self.slots[slot] = Some(Voice { id, tune, stored_volume, params, priority, paused: false, is_speech: self.spoken.contains(&sound), handle, line });
+        self.slots[slot] = Some(Voice { id, tune, stored_volume, params, priority, paused: false, speech: self.spoken.get(&sound).copied(), handle, line });
         Ok(())
     }
 
@@ -513,12 +547,13 @@ impl Voices {
     }
 
     /// Hands loudness, side, pitch and halts of all voices to the mixer.
-    /// What the player's own settings make of a voice; the game does not know them.
-    fn wish(&self, voice: &Voice) -> f32 {
+    /// What the player's own settings make of a voice; the game does not know them. `ear` is how much of it reaches the louder side without them.
+    fn wish(&self, voice: &Voice, ear: f32) -> f32 {
         match voice {
-            v if v.is_speech => self.speech_volume,
-            v if v.tune.streamed => self.duck.gain(),
-            _ => 1.0,
+            Voice { speech: Some(recorded), .. } if self.raises_speech => self.speech_volume * recorded.raise(ear),
+            Voice { speech: Some(_), .. } => self.speech_volume,
+            v if v.tune.streamed => self.duck.gain(self.duck.music),
+            _ => self.duck.gain(self.duck.effects),
         }
     }
 
@@ -538,8 +573,9 @@ impl Voices {
             table.paused = self.is_silent();
             for ((slot, to), heard) in self.slots.iter().zip(&mut table.slots).zip(heard) {
                 if let (Some(voice), Some(to), Some((volume, pan))) = (slot, to, heard) {
-                    let volume = (f32::from(volume) * self.wish(voice)).round() as u8;
-                    (to.volume, to.pan, to.paused) = (volume, pan, voice.paused);
+                    let [left, right] = law::gains(volume, pan, voice.tune.stereo);
+                    let volume = (f32::from(volume) * self.wish(voice, left.max(right))).round().min(127.0) as u8;
+                    (to.volume, to.pan, to.paused) = (volume, pan, self.is_held(voice));
                     to.set_pitch(voice.params.pitch);
                 }
             }
@@ -557,10 +593,10 @@ impl Voices {
             let loudness = if voice.tune.stereo { left } else { left + right };
             let side = if voice.tune.stereo || loudness == 0.0 { 0.0 } else { (right - left) / loudness };
             // A handle that has just ended is not an error: the next step reports it.
-            let _ = self.engine.set_volume(handle, Volume::linear(loudness * self.wish(voice)));
+            let _ = self.engine.set_volume(handle, Volume::linear(loudness * self.wish(voice, left.max(right))));
             let _ = self.engine.set_pan(handle, side);
             let _ = self.engine.set_pitch(handle, voice.params.pitch.to_f32());
-            let _ = self.engine.set_paused(handle, voice.paused || self.is_silent());
+            let _ = self.engine.set_paused(handle, self.is_held(voice) || self.is_silent());
         }
     }
 }

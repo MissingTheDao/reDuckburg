@@ -77,8 +77,9 @@ impl<'a> LevelTables<'a> {
             unreachable!("eight numbers were read")
         };
         let bad = |what: &str| Err(Error::new(16, format!("the header is damaged: {what}")));
-        if u64::from(first) + u64::from(sectors) * u64::from(sector) != data.len() as u64 {
-            return bad("it does not match the length of the file");
+        // The US edition has something behind the last sector, which nothing leads to. The game never looks how long the file is.
+        if u64::from(first) + u64::from(sectors) * u64::from(sector) > data.len() as u64 {
+            return bad("the file is shorter than it says");
         }
         if !columns.is_multiple_of(4) || !(4..=4 * 255).contains(&columns) {
             return bad("impossible number of levels");
@@ -248,6 +249,14 @@ mod tests {
         assert_eq!(tables.levels(), 2);
         assert_eq!(tables.table(1, Kind::Sounds).unwrap(), table(1, Kind::Sounds));
         assert!(tables.table(2, Kind::Image).is_err());
+    }
+
+    #[test]
+    fn what_lies_behind_the_last_sector_does_not_count() {
+        let data = [sample(), vec![0xAB; 9 * SECTOR as usize + 1]].concat();
+        let tables = LevelTables::parse(&data).unwrap();
+        tables.check_all().unwrap();
+        assert_eq!(tables.table(1, Kind::Sounds).unwrap(), table(1, Kind::Sounds));
     }
 
     #[test]

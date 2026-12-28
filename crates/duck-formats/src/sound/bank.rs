@@ -2,7 +2,8 @@
 //!
 //! The header has 11 numbers: 0, place and count of the events, place and count of the sounds, and
 //! the borders of the data that follows: lists, MPEG data, a second kind, plain samples, ADPCM
-//! data, end. Only lists and plain samples occur. Events have 32 bytes, sounds 92.
+//! data, end. Only lists and plain samples occur, and ADPCM data in some banks of the US edition. Events have 32 bytes,
+//! sounds 92.
 
 use crate::bytes::{Error, Reader, Result};
 use std::fmt;
@@ -114,6 +115,8 @@ pub struct Sample {
 pub enum SampleData {
     /// 16-bit samples, at this place of the bank's file.
     Bank(Range<usize>),
+    /// A whole `.apm` file, at this place of the bank's file.
+    BankApm(Range<usize>),
     WavFile,
     ApmFile,
 }
@@ -147,6 +150,7 @@ struct Data<'a> {
     file: &'a [u8],
     lists: Range<usize>,
     samples: Range<usize>,
+    adpcm: Range<usize>,
 }
 
 impl Bank {
@@ -169,14 +173,15 @@ impl Bank {
         }
         if (lists_end, mpeg_end) != (mpeg_end, samples_at)
             || samples_at > samples_end
-            || (samples_end, adpcm_end) != (adpcm_end, end)
+            || samples_end > adpcm_end
+            || adpcm_end != end
         {
             return Err(Error::new(20, "the bank has a kind of data that is not supported"));
         }
         if end != file.len() {
             return Err(Error::new(40, "the file does not have the size it states"));
         }
-        let data = Data { file, lists: lists_at..lists_end, samples: samples_at..samples_end };
+        let data = Data { file, lists: lists_at..lists_end, samples: samples_at..samples_end, adpcm: samples_end..adpcm_end };
         let events = (0..events).map(|_| event(&mut r)).collect::<Result<_>>()?;
         let sounds = (0..sounds).map(|_| sound(&mut r, &data)).collect::<Result<_>>()?;
         Ok(Self { events, sounds })
@@ -235,6 +240,7 @@ fn sound(r: &mut Reader, data: &Data) -> Result<Sound> {
                 }
                 SampleData::Bank(place)
             }
+            (1, 0, 4) if looped == 0 => SampleData::BankApm(part(&data.adpcm).ok_or_else(outside)?),
             (0, 1, 1) => SampleData::WavFile,
             (0, 1, 4) => SampleData::ApmFile,
             _ => return Err(error("a sample is stored in an unknown way".into())),
@@ -355,6 +361,30 @@ mod tests {
         };
         assert_eq!((*silence, *silence_repeats), (0x8000, false));
         assert_eq!(choices[0].sound, Reference { bank: 7, index: 0 });
+    }
+
+    /// Like the sounds of two films in the US edition: one sample, packed, at the end of the bank.
+    #[test]
+    fn a_packed_sample_is_found() {
+        let (lists_at, size) = (44 + 92, 7);
+        let mut b = words(&[0, 44, 0, 44, 1, lists_at, lists_at, lists_at, lists_at, lists_at + 8, lists_at + 8]);
+        let mut sample = [0; 18];
+        sample[..6].copy_from_slice(&[600, 1, 1, size, 0, 127]);
+        sample[14..].copy_from_slice(&[0, 22_050, 0x0001_0010, 4]);
+        b.extend(words(&sample));
+        b.extend(b"film.apm\0\0\0\0\0\0\0\0\0\0\0\0");
+        b.extend([1, 2, 3, 4, 5, 6, 7, 0]);
+        let bank = Bank::parse(&b).unwrap();
+        let Content::Sample(sample) = &bank.sounds[0].content else { panic!() };
+        assert_eq!((&sample.name[..], sample.rate, sample.channels), ("film.apm", 22_050, 1));
+        let SampleData::BankApm(place) = &sample.data else { panic!() };
+        assert_eq!(b[place.clone()], [1, 2, 3, 4, 5, 6, 7]);
+        // Longer than its part of the bank, and with a part that is repeated.
+        for (at, value) in [(44 + 12, 9), (44 + 48, 1)] {
+            let mut altered = b.clone();
+            altered[at] = value;
+            assert!(Bank::parse(&altered).is_err(), "byte {at}");
+        }
     }
 
     /// A bank with one sound of the given kind, settings from the seventh number on, and list.
