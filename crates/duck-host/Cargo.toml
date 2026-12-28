@@ -1,0 +1,23 @@
+[package]
+name = "duck-host"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+static = ["retro-sdl/static", "sdl3-sys/build-from-source-static"]
+
+[dependencies]
+duck-audio = { path = "../duck-audio" }
+duck-render = { path = "../duck-render" }
+duck-seam = { path = "../duck-seam" }
+duck-settings = { path = "../duck-settings" }
+osp-engine = { path = "../osp-engine" }
+retro-sdl = { git = "https://github.com/MissingTheDao/retro-sdl", rev = "de9d96bd7550d255789e1aa3383f4e5817d2ec94" }
+retro-wgpu = { git = "https://github.com/MissingTheDao/retro-wgpu", rev = "5dedfba7558ba54beb3ef81f76586ca836c925ae" }
+sdl3-sys = "=0.7.3"
+
+[dev-dependencies]
+osp-image = { path = "../osp-image" }
+duck-formats = { path = "../duck-formats" }
+duck-game = { path = "../duck-game" }

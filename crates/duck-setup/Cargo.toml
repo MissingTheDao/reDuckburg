@@ -1,0 +1,17 @@
+[package]
+name = "duck-setup"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+duck-game = { path = "../duck-game" }
+duck-host = { path = "../duck-host" }
+duck-importer = { path = "../duck-importer" }
+duck-render = { path = "../duck-render" }
+duck-seam = { path = "../duck-seam" }
+duck-settings = { path = "../duck-settings" }
+fontdue = "=0.9.5"
+osp-engine = { path = "../osp-engine" }
+retro-wgpu = { git = "https://github.com/MissingTheDao/retro-wgpu", rev = "5dedfba7558ba54beb3ef81f76586ca836c925ae" }
+sdl3-sys = "=0.7.3"

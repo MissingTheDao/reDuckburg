@@ -1,0 +1,19 @@
+[package]
+name = "reduckburg"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[features]
+# SDL is built from its source and linked into the program: for Windows, where nobody has it.
+static = ["duck-host/static"]
+
+[dependencies]
+duck-formats = { path = "../duck-formats" }
+duck-game = { path = "../duck-game" }
+duck-host = { path = "../duck-host" }
+duck-importer = { path = "../duck-importer" }
+duck-settings = { path = "../duck-settings" }
+duck-setup = { path = "../duck-setup" }
+osp-engine = { path = "../osp-engine" }
+retro-wgpu = { git = "https://github.com/MissingTheDao/retro-wgpu", rev = "5dedfba7558ba54beb3ef81f76586ca836c925ae" }

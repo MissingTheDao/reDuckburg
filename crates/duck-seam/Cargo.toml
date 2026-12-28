@@ -1,0 +1,8 @@
+[package]
+name = "duck-seam"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+osp-engine = { path = "../osp-engine" }

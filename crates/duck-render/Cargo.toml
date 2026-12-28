@@ -1,0 +1,16 @@
+[package]
+name = "duck-render"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+duck-seam = { path = "../duck-seam" }
+duck-settings = { path = "../duck-settings" }
+osp-engine = { path = "../osp-engine" }
+retro-wgpu = { git = "https://github.com/MissingTheDao/retro-wgpu", rev = "5dedfba7558ba54beb3ef81f76586ca836c925ae" }
+
+[dev-dependencies]
+duck-formats = { path = "../duck-formats" }
+duck-game = { path = "../duck-game" }
+osp-image = { path = "../osp-image" }

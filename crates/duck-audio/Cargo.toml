@@ -1,0 +1,11 @@
+[package]
+name = "duck-audio"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+duck-seam = { path = "../duck-seam" }
+duck-settings = { path = "../duck-settings" }
+osp-engine = { path = "../osp-engine" }
+retro-audio = { git = "https://github.com/MissingTheDao/retro-audio", rev = "c690b37532d142938ddc3eea84df1931a79943cf", default-features = false, features = ["sdl3"] }

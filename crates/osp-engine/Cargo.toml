@@ -1,0 +1,8 @@
+[package]
+name = "osp-engine"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+osp-image = { path = "../osp-image" }

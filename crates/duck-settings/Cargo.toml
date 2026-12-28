@@ -1,0 +1,5 @@
+[package]
+name = "duck-settings"
+version.workspace = true
+edition.workspace = true
+publish = false

@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["win"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+
+# The original's arithmetic is the reference: no fast-math style options, and
+# overflow must show up in tests instead of wrapping silently.
+[profile.dev]
+opt-level = 1
+overflow-checks = true

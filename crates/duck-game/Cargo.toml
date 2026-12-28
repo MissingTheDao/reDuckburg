@@ -1,0 +1,11 @@
+[package]
+name = "duck-game"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+duck-formats = { path = "../duck-formats" }
+duck-seam = { path = "../duck-seam" }
+osp-engine = { path = "../osp-engine" }
+osp-image = { path = "../osp-image" }

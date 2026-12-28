@@ -1,0 +1,11 @@
+[package]
+name = "duck-importer"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+duck-formats = { path = "../duck-formats" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,0 +1,29 @@
+reDuckburg
+Copyright (c) 2026 the reDuckburg contributors
+Licensed under the MIT licence (LICENSE-MIT) or the Apache License 2.0 (LICENSE-APACHE), at your option.
+
+reDuckburg contains no files of the game "Donald Duck: Quack Attack" and no part of its program: no pictures, sounds, levels or texts. It needs the player's own
+disc. Donald Duck and all related characters and names are trademarks of Disney; the game was published by Ubi Soft. reDuckburg is a fan project, not affiliated
+with or endorsed by Disney or Ubisoft.
+
+Xbox, PlayStation, Nintendo Switch, Nintendo GameCube and Steam are trademarks of their owners. The signs of their buttons are drawn by reDuckburg itself and
+only show which button is meant.
+
+Third-party material
+--------------------
+
+SDL3 (https://www.libsdl.org, unchanged source): version 3.4.22 as lib/libSDL3.so.0 in the Linux package, version 3.4.20 inside reduckburg.exe in the Windows
+package. zlib licence, Copyright (C) 1997-2026 Sam Lantinga; some of its parts have licences of their own. The Linux program also holds small support parts of Zig (MIT licence, Copyright (c) Zig
+contributors) and LLVM's libunwind (Apache License 2.0 with LLVM Exceptions). All texts: LICENSES-SDL3-ZIG.txt.
+
+The Rust libraries inside the program, Rust's standard library and, on Windows, the MinGW-w64 runtime: MIT, Zlib, ISC, Apache License 2.0 and Unicode-3.0, and
+for parts of that runtime some others. One of them, retro-wgpu, holds SMAA (https://github.com/iryoku/smaa), Copyright (C) 2013 Jorge Jimenez, Jose I. Echevarria,
+Belen Masia, Fernando Navarro and Diego Gutierrez, MIT licence. Names and texts: LICENSES-RUST.txt.
+
+Noto Sans (https://github.com/notofonts/latin-greek-cyrillic), Copyright 2022 The Noto Project Authors: the letters of the setup, SIL Open Font License 1.1.
+Text: LICENSES-FONTS.txt.
+
+The icon, the logo and the pictures in docs/art are drawn by tools/art.py. Their letters are outlines of Bowlby One SC, Copyright (c) 2011 Vernon Adams, and
+Noto Sans, both SIL Open Font License 1.1; neither font is inside for them.
+
+The small program at the beginning of the AppImage, with the libraries inside it: LICENSES-APPIMAGE.txt.
