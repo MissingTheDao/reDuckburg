@@ -5,11 +5,12 @@ use duck_seam::{MenuRow, MenuValue};
 use duck_settings::{Seconds, Settings, Volume};
 
 /// Name in the settings, from top to bottom.
-const ROWS: [(MenuRow, &str); 9] = [
+const ROWS: [(MenuRow, &str); 10] = [
     (MenuRow::Speech, "speech_volume"),
     (MenuRow::SofterMusic, "duck_music"),
     (MenuRow::StickCamera, "stick_camera"),
     (MenuRow::ButtonPictures, "button_pictures"),
+    (MenuRow::ButtonHints, "button_hints"),
     (MenuRow::PauseWithoutPad, "pause_without_pad"),
     (MenuRow::SaveAfterLevel, "save_after_level"),
     (MenuRow::LoadingPicture, "loading_picture_seconds"),
@@ -23,6 +24,7 @@ pub fn rows(settings: &Settings) -> Vec<(MenuRow, MenuValue)> {
         MenuRow::SofterMusic => MenuValue::Is(settings.duck_music),
         MenuRow::StickCamera => MenuValue::Is(settings.stick_camera),
         MenuRow::ButtonPictures => MenuValue::Is(settings.button_pictures),
+        MenuRow::ButtonHints => MenuValue::Is(settings.button_hints),
         MenuRow::PauseWithoutPad => MenuValue::Is(settings.pause_without_pad),
         MenuRow::SaveAfterLevel => MenuValue::Is(settings.save_after_level),
         MenuRow::LoadingPicture => MenuValue::Seconds(settings.loading_picture_seconds.0),
@@ -46,6 +48,7 @@ pub fn change(settings: &mut Settings, row: MenuRow, more: bool) {
         MenuRow::SofterMusic => settings.duck_music ^= true,
         MenuRow::StickCamera => settings.stick_camera ^= true,
         MenuRow::ButtonPictures => settings.button_pictures ^= true,
+        MenuRow::ButtonHints => settings.button_hints ^= true,
         MenuRow::PauseWithoutPad => settings.pause_without_pad ^= true,
         MenuRow::SaveAfterLevel => settings.save_after_level ^= true,
         MenuRow::LoadingPicture => settings.loading_picture_seconds = Seconds(to(settings.loading_picture_seconds.0, 1, Seconds::MOST)),

@@ -16,7 +16,7 @@ the disc can go back on the shelf. Nothing is downloaded.
 
 - **Two looks.** **Original** is the game as it was: 640x480, 4:3, with its quirks. **Modern** is the game with the improvements below, each of them a setting of its own.
 - **A wide, sharp picture** in the size of your window, with as many frames per second as your screen can show. The game itself still runs at 60 steps per second.
-- **Cleaner looks:** smooth edges, and leaves without dark rims. If you like, turn on SHADOWS under OPTIONS, MORE: then Donald and the other figures throw shadows in their own shapes. They are off at first, because they cost weak graphics the most.
+- **Cleaner looks:** smooth edges, and leaves without dark rims. Donald and the other figures throw shadows in their own shapes; SHADOWS under OPTIONS, MORE turns them off.
 - **Jumps that count:** a jump pressed a moment before Donald lands is no longer lost.
 - **Controllers:** plug one in while you play. The left stick runs, the right one turns the camera to the side, and the texts show the buttons of what you hold. If the controller is disconnected in a level, the menu opens.
 - **No lost games:** Modern saves by itself when you come back to the map with something new, and CONTINUE goes on with your newest game. Games that you saved yourself are never replaced.
@@ -30,7 +30,7 @@ In Modern, you change many settings in the game under OPTIONS: size, full screen
 
 - **The game:** the PC version on CD: the European release of 2003, or the American one, *Goin' Quackers*, of 2000 or its re-release. Each has English, French, German, Spanish and Italian speech. As a disc in a drive, a disc
   image or a folder with its files. Other editions are not supported yet; the setup then writes a list of what differs, with names, sizes and checksums, that you can send us.
-- **The computer:** 64-bit Linux (glibc 2.31 or newer, which most distributions since 2020 have) or 64-bit Windows, and a graphics card with a driver for Vulkan. On weak graphics, such as those built into small office PCs, the picture can get less smooth in Modern where a lot is going on; the game itself keeps its speed. A smaller size under OPTIONS, VIDEO helps, and SHADOWS under MORE should stay off there.
+- **The computer:** 64-bit Linux (glibc 2.31 or newer, which most distributions since 2020 have) or 64-bit Windows, and a graphics card with a driver for Vulkan. On weak graphics, such as those built into small office PCs, the picture can get less smooth in Modern where a lot is going on; the game itself keeps its speed. The picture is drawn a little smaller there by itself while it is needed. A smaller size under OPTIONS, VIDEO helps, too, and so does having SHADOWS under MORE off.
 - **Room:** about 480 MB for the files of the disc.
 
 ## Setup

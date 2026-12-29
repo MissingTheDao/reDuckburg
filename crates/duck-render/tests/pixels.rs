@@ -228,11 +228,14 @@ fn what_lies_over_the_picture_begins_with_a_depth_of_its_own() {
     square(&mut l, Material::default(), 3.0, [0, 150, 0, 255]);
     l.views[1].items[0].indices.end -= 3;
     square(&mut l, Material::default(), 4.0, [200, 0, 0, 255]);
-    let p = b.picture(&l, SIZE);
-    expect(&p, OUTSIDE, [10, 20, 30]);
-    // One triangle of the nearer one is left: above on the right. Below on the left the farther one is seen.
-    expect(&p, (420, 140), [0, 150, 0]);
-    expect(&p, (220, 340), [200, 0, 0]);
+    for empties_in_a_pass in [true, false] {
+        b.renderer.empties_in_a_pass = empties_in_a_pass;
+        let p = b.picture(&l, SIZE);
+        expect(&p, OUTSIDE, [10, 20, 30]);
+        // One triangle of the nearer one is left: above on the right. Below on the left the farther one is seen.
+        expect(&p, (420, 140), [0, 150, 0]);
+        expect(&p, (220, 340), [200, 0, 0]);
+    }
 }
 
 #[test]
@@ -275,7 +278,7 @@ fn some_of_what_fills_keeps_out_of_the_middle() {
 
 #[test]
 #[ignore = "needs a graphics card"]
-fn what_the_game_does_not_show_yet_keeps_out_of_the_middle_only() {
+fn what_the_game_does_not_show_yet_is_whole_in_a_wide_picture_only() {
     let mut b = Bench::new(Preset::Modern);
     b.settings.aspect = duck_settings::Aspect::Window;
     b.settings.edge_samples = 1;
@@ -289,18 +292,22 @@ fn what_the_game_does_not_show_yet_keeps_out_of_the_middle_only() {
     };
     // A room at the side, nearest of all; what waits; walls of the game's own behind it (above) and before it (below).
     add(Fills::Beside, band(-1.0, 1.0, 1.0, [255, 0, 0, 255]));
-    add(Fills::OwnBeside, band(-1.0, 1.0, 3.0, [0, 255, 0, 255]));
+    add(Fills::OwnIfWide, band(-1.0, 1.0, 3.0, [0, 255, 0, 255]));
     add(Fills::No, band(0.2, 1.0, 4.0, [0, 0, 255, 255]));
     add(Fills::No, band(-1.0, -0.2, 2.0, [0, 0, 150, 255]));
     let p = b.picture(&l, (1280, 480));
-    let rows = |x: u32| [120, 240, 360].map(|y| p.pixel(x, y)[..3].to_vec());
+    let rows_of = |p: &retro_wgpu::Image, x: u32| [120, 240, 360].map(|y| p.pixel(x, y)[..3].to_vec());
+    let rows = |x: u32| rows_of(&p, x);
     let sides = [[0, 255, 0], [0, 255, 0], [0, 0, 150]].map(Vec::from);
-    let middle = [[0, 0, 255], [40; 3], [0, 0, 150]].map(Vec::from);
+    let without = [[0, 0, 255], [40; 3], [0, 0, 150]].map(Vec::from);
     let turned = |of: &[Vec<u8>; 3]| [of[2].clone(), of[1].clone(), of[0].clone()];
     // Whichever way up the picture is.
     let is = |x: u32, of: &[Vec<u8>; 3]| rows(x) == *of || rows(x) == turned(of);
     assert!([10, 318, 961, 1270].iter().all(|x| is(*x, &sides)), "{:?}", rows(10));
-    assert!([321, 640, 958].iter().all(|x| is(*x, &middle)), "{:?}", rows(640));
+    assert!([318, 321, 640, 958].iter().all(|x| is(*x, &sides)), "{:?}", rows(640));
+    let p = b.picture(&l, SIZE);
+    let narrow = rows_of(&p, SIZE.0 / 2);
+    assert!(narrow == without || narrow == turned(&without), "{narrow:?}");
 }
 
 #[test]

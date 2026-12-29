@@ -6,6 +6,7 @@ macro_rules! tell {
     ($($what:tt)*) => { $crate::log::line(format_args!($($what)*)) };
 }
 
+pub mod adapts;
 pub mod ahead;
 pub mod buttons;
 pub mod clock;
@@ -34,4 +35,5 @@ pub fn wish(list: &mut osp_engine::draw::DrawList, settings: &duck_settings::Set
     list.early_particles = settings.effects_from_the_first_picture;
     list.wants_figure_shadows = settings.figure_shadows;
     list.fitted_spots = settings.fitted_spots;
+    list.button_hints = settings.button_hints;
 }

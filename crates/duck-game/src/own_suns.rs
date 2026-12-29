@@ -11,12 +11,13 @@ type Place = (f32, f32);
 /// they are seen, and the painted light of the levels that have a clear one comes from about there, too.
 const USUAL: Place = (90.0, 55.0);
 
-/// Levels with another place, whether it stands in for all suns or only for those straight above, and why.
+/// Levels with another place (90 above the horizon: straight above), whether it stands in for all suns or only for those straight above, and why.
 const OTHERS: &[(&str, Place, bool, &str)] = &[
     ("trail", (90.0, 50.0), false, "the painted light comes from 90, 44"),
     ("TheHike", (100.0, 50.0), false, "the painted light comes from 100, 27"),
     ("brush", (79.0, 60.0), false, "the painted light comes from 79, 85"),
     ("Haunted_3_2", (149.0, 60.0), false, "the painted light comes from 149, 67"),
+    ("forest_Boss", (90.0, 90.0), true, "the boss jumps high on a small hill: straight below him his shadow says where he comes down, and lies on the hill as a whole"),
     ("edge", (25.0, 50.0), true, "the painted light comes from 25, 36, and the game's sun stands behind the camera: shadows would hide behind the figures"),
 ];
 

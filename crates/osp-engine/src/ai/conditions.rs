@@ -5,6 +5,15 @@ use crate::math::{length_squared, mul};
 const NEARLY_NOTHING: f32 = 1e-5;
 
 impl Machine<'_> {
+    /// Scripts ask for the key only when everything else is as they want it, how near Donald is above all. His own ask for it all the time.
+    fn note_offer(&mut self, at: usize) {
+        let Ok(Node { op: Op::Literal(Value::Control(Some(control))), .. }) = self.node(at) else { return };
+        let is_hero = self.world.play.hero.is_some_and(|hero| self.world.actor_id(hero) == self.me);
+        if !is_hero && self.world.bindings.is_for_hitting(control) && !self.world.minds.offers.contains(&self.me) {
+            self.world.minds.offers.push(self.me);
+        }
+    }
+
     pub(super) fn condition(&mut self, id: u32, at: usize) -> Result<(bool, usize)> {
         match id {
             0 | 1 => {
@@ -32,6 +41,9 @@ impl Machine<'_> {
                 Ok((compare(id, a, b)?, next))
             }
             44..=47 => {
+                if id == 45 {
+                    self.note_offer(at);
+                }
                 let (Control { held, .. }, next) = self.control(at)?;
                 let holds = match id {
                     44 => held > 0,

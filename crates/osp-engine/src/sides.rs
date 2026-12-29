@@ -30,12 +30,22 @@ const JUMP: f32 = 2.0;
 
 /// The space that the widest picture there is shows from a camera of the game: 32:9.
 pub fn widest_sight(place: &Transform, opening: f32) -> Sight {
-    const HEIGHT: u32 = 480;
-    const OWN: u32 = 640;
-    const WIDE: u32 = HEIGHT * 32 / 9;
-    let view = View::new(place, opening, [OWN, HEIGHT]);
-    let center = [view.center[0] + (WIDE - OWN) as f32 / 2.0, view.center[1]];
-    Sight::new(&View { size: [WIDE, HEIGHT], center, ..view }, &Window::WHOLE)
+    sight_of(place, opening, [HEIGHT * 32 / 9, HEIGHT])
+}
+
+/// The same with half as much again to each side, above and below, for actors. The ball that says where one is can be smaller than what it shows: a book floats
+/// high above its place. So nothing goes while some of it is still in the picture.
+pub fn sight_to_spare(place: &Transform, opening: f32) -> Sight {
+    sight_of(place, opening, [HEIGHT * 32 / 9 * 3 / 2, HEIGHT * 3 / 2])
+}
+
+const HEIGHT: u32 = 480;
+
+fn sight_of(place: &Transform, opening: f32, size: [u32; 2]) -> Sight {
+    let own = [640, HEIGHT];
+    let view = View::new(place, opening, own);
+    let center = [0, 1].map(|i| view.center[i] + (size[i] - own[i]) as f32 / 2.0);
+    Sight::new(&View { size, center, ..view }, &Window::WHOLE)
 }
 
 impl Sides {

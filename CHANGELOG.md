@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.2 (not published yet)
+
+- **Modern:** where you can talk to somebody or use something, such as a plate or a machine, Donald thinks of the button for it, in the bubble in which he dreams of Daisy. It can be turned off under OPTIONS, MORE, BUTTON HINTS.
+- **Modern:** better SHADOWS, and they are on now from the start. To turn them off: OPTIONS, MORE. If you have ever changed SHADOWS in an earlier version, your choice stays; otherwise they are on after the update. Donald's own shape falls straight down in place of the round shadow, so it shows where he comes down. So does the shape of the first boss, and his large shadow no longer sinks into the hill (with SHADOWS off, too). The others' shadows fall away from one steady light. All of them are sharp at the feet and lie whole on the plates.
+- **Modern:** where the graphics card shows fewer than 50 pictures a second for a while, the picture is drawn a little smaller, at 90, 80 or 70 % of its height, and shown as large as before. A computer that keeps up never does this. In `settings.txt` this is `smaller_when_slow`.
+- **Modern:** at the sides of a wide picture, magic books and the sign at the end of a level no longer come out of nothing.
+- **Modern:** in a wide picture, stars, milkshakes and checkpoints are no longer cut in half for a moment at the edge of the original's picture. They can be seen from farther away in the middle, too.
+- Repaired: with graphics cards from AMD, blocks could be missing for a moment in what is shown at the edges of the screen, such as Donald's head beside the lives. We saw it in the level of the second world's boss.
+
+### Known limits
+
+- At the far sides of a wide picture some figures, such as butterflies and opponents, still come into view late, and rarely something shows there for a moment.
+- What Donald can pick up, checkpoints and magic books can be seen from farther away in a wide picture than in the original. Everything else appears as far away as there.
+- Some figures only wake up when you come close, as in the original.
+- On a very wide screen the scenery can end at the far left or right in some places, where the original never showed anything.
+- In about one of several thousand pictures a block of 2 x 2 pixels can have a wrong colour. It is right again in the next one, and we do not know why it happens.
+- **Modern:** showing things early at the sides can change the soft edge of the round shadow by the smallest step of brightness, in a few pixels.
+- Other editions of the disc than the European one of 2003 and the two American ones are not supported yet (see README).
+- On weak graphics Modern can still get less smooth where a lot is going on (see README).
+- On Windows it was tried on Windows 11 only.
+- Not every way through every level was compared with the original, with the American discs only a few places.
+- Not every language of our own menu lines and of the setup was checked by a native speaker.
+
 ## 0.1.1
 
 - The American edition, *Goin' Quackers*, works, too, from both of its discs. It plays as it is on the disc, with its own title picture, its own camera on the map, and with one of its bugs: after a jump cuts short the chattering of Donald's teeth where he is afraid, that sound is missing once.

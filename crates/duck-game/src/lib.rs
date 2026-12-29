@@ -1,5 +1,6 @@
 //! Donald's own behaviour: AI procedure tables, menus, saves, the level list.
 
+pub mod button_hint;
 pub mod own_suns;
 pub mod animations;
 pub mod autosaves;

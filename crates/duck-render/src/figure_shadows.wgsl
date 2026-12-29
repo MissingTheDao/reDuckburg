@@ -8,8 +8,10 @@ struct Figure {
     light: vec4<f32>,
     // Its middle, and how far to the left it reaches on its small picture.
     middle: vec4<f32>,
-    // The first of its two small pictures, and how far it reaches there to the right, down and up.
+    // How far behind its middle its first point is, as the light sees it, and how far the figure reaches on its own one to the right, down and up.
     picture: vec4<f32>,
+    // Left, top and size of its small picture, and left + top * TEXTURE of the ground's.
+    places: vec4<f32>,
 };
 struct Figures {
     count: vec4<f32>,
@@ -18,24 +20,23 @@ struct Figures {
 @group(2) @binding(2) var small_pictures: texture_2d<f32>;
 @group(2) @binding(3) var small_sampler: sampler;
 
-const PICTURES: i32 = 8;
-const SIZE: f32 = 256.0;
+const TEXTURE: f32 = 2048.0;
+// The size of all small pictures of the ground.
+const PLAIN: f32 = 256.0;
 const NOTHING: f32 = 1.0;
 
 // How far away the small picture shows something, from 0 to 1, at a place from -1 to 1.
-fn shown(picture: i32, at: vec2<f32>) -> f32 {
+fn shown(small: vec3<f32>, at: vec2<f32>) -> f32 {
     if (abs(at.x) >= 1.0 || abs(at.y) >= 1.0) { return NOTHING; }
-    let corner = vec2<f32>(f32(picture % PICTURES), f32(picture / PICTURES)) * SIZE;
-    let texel = textureLoad(small_pictures, vec2<i32>(corner + vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5) * SIZE), 0);
+    let texel = textureLoad(small_pictures, vec2<i32>(small.xy + vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5) * small.z), 0);
     return texel.x + texel.y / 255.0;
 }
 
 // How much of the light is taken at a place by what is nearer to it than `far`: between the four texels around it.
-fn taken(picture: i32, at: vec2<f32>, far: f32) -> f32 {
+fn taken(small: vec3<f32>, at: vec2<f32>, far: f32) -> f32 {
     if (abs(at.x) >= 1.0 || abs(at.y) >= 1.0) { return 0.0; }
-    let corner = vec2<f32>(f32(picture % PICTURES), f32(picture / PICTURES)) * SIZE;
-    let texel = clamp(vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5) * SIZE, vec2(1.0), vec2(SIZE - 1.0));
-    let uv = (corner + texel) / (SIZE * f32(PICTURES));
+    let texel = clamp(vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5) * small.z, vec2(1.0), vec2(small.z - 1.0));
+    let uv = (small.xy + texel) / TEXTURE;
     let z = textureGather(0, small_pictures, small_sampler, uv) + textureGather(1, small_pictures, small_sampler, uv) / 255.0;
     let near = select(vec4(0.0), vec4(1.0), z < vec4(far));
     let part = fract(texel - 0.5);
@@ -56,55 +57,56 @@ fn spread(i: i32, count: i32) -> vec2<f32> {
 const CLOSE: f32 = 0.04;
 
 // How far away the figure is there, and 1 if it is there at all.
-fn wide_look(picture: i32, at: vec2<f32>, place: vec2<f32>, widest: f32, radius: f32, far: f32) -> vec2<f32> {
-    let z = shown(picture, at + place * widest);
+fn wide_look(small: vec3<f32>, at: vec2<f32>, place: vec2<f32>, widest: f32, radius: f32, far: f32) -> vec2<f32> {
+    let z = shown(small, at + place * widest);
     let there = (2.0 * z - 1.0) * radius;
     if (z < NOTHING && there < far - CLOSE) { return vec2<f32>(there, 1.0); }
     return vec2<f32>(0.0, 0.0);
 }
 
 // How much of the light it takes there.
-fn narrow_look(picture: i32, at: vec2<f32>, place: vec2<f32>, soft: f32, nearest: f32) -> vec2<f32> {
-    return vec2<f32>(taken(picture, at + place * soft, nearest), 0.0);
+fn narrow_look(small: vec3<f32>, at: vec2<f32>, place: vec2<f32>, soft: f32, nearest: f32) -> vec2<f32> {
+    return vec2<f32>(taken(small, at + place * soft, nearest), 0.0);
 }
 
 // 1 if nothing else lies before this ground.
-fn ground_look(picture: i32, at: vec2<f32>, place: vec2<f32>, radius: f32, reach: f32, far: f32) -> vec2<f32> {
-    const SAME: f32 = 0.25;
-    if (shown(picture, at + place * 0.04 / radius) * reach > far - SAME) { return vec2<f32>(1.0, 0.0); }
+// How far below the first ground something may lie and still count as it. More for large figures, whose shadow would break at every root.
+const SAME: f32 = 0.25;
+
+fn ground_look(small: vec3<f32>, at: vec2<f32>, place: vec2<f32>, radius: f32, reach: f32, far: f32) -> vec2<f32> {
+    if (shown(small, at + place * 0.04 / radius) * reach > far - max(SAME, SAME * radius * 0.6)) { return vec2<f32>(1.0, 0.0); }
     return vec2<f32>(0.0, 0.0);
 }
 
 fn shadow_of(i: i32, seen: vec3<f32>, normal: vec3<f32>) -> f32 {
-    // The edge is as soft where the figure touches the ground, and softer by so much for each unit between them.
-    const SOFT: f32 = 0.035;
-    const SOFTER: f32 = 0.06;
-    const SOFTEST: f32 = 0.45;
     let f = look.figures.all[i];
-    let picture = i32(f.picture.x);
+    let own = f.places.xyz;
+    let ground = vec3(f.places.w % TEXTURE, floor(f.places.w / TEXTURE), PLAIN);
     let radius = f.across.w;
     let reach = f.along.w;
     let way = seen - f.middle.xyz;
     let far = -dot(way, f.light.xyz);
     let at = vec2(dot(way, f.across.xyz), dot(way, f.along.xyz)) / radius;
     let edge = 1.0 + SOFTEST / radius;
-    if (far < -radius || far > reach || abs(at.x) > edge || abs(at.y) > edge) { return 0.0; }
-    let widest = clamp(SOFT + SOFTER * (far + radius), SOFT, SOFTEST) * 1.15 / radius;
+    // Nothing of the figure is nearer to the light than its first point.
+    if (far < f.picture.x || far > reach || abs(at.x) > edge || abs(at.y) > edge) { return 0.0; }
+    let widest = clamp(SOFT + SOFTER * (far + radius), SOFT, SOFTEST) * WIDER / radius;
     // Where even the farthest look meets nothing of the figure. A little more than that, because a small picture has only so many texels.
-    let beside = widest + 4.0 / SIZE;
+    let beside = widest + 4.0 / own.z;
     if (at.x < f.middle.w - beside || at.x > f.picture.y + beside || at.y < f.picture.z - beside || at.y > f.picture.w + beside) { return 0.0; }
     // What looks away from the light is dark already.
-    let faces = smoothstep(0.05, 0.35, dot(normal, f.light.xyz));
+    let faces = smoothstep(FACES, 0.35, dot(normal, f.light.xyz));
     if (faces == 0.0) { return 0.0; }
 
-    // Only the first ground behind the figure.
-    let open = ground_looks(picture + 1, at, radius, reach, far).x;
-    if (open == 0.0) { return 0.0; }
-
     // How far the figure is above this place: the middle of what is seen of it from here. Few looks would give another answer at each pixel, and grain.
-    let above = wide_looks(picture, at, widest, radius, far);
+    let above = wide_looks(own, at, widest, radius, far);
     let count = above.y;
     if (count == 0.0) { return 0.0; }
+
+    // Only the first ground behind the figure.
+    let open = ground_looks(ground, at, radius, reach, far).x;
+    if (open == 0.0) { return 0.0; }
+
     let between = far - above.x / count;
 
     let soft = clamp(SOFT + SOFTER * between, SOFT, SOFTEST) / radius;
@@ -112,11 +114,11 @@ fn shadow_of(i: i32, seen: vec3<f32>, normal: vec3<f32>) -> f32 {
     var dark = f32(SECOND);
     // Where all looks over the wider field met the figure, all over the narrower one will.
     if (count < f32(FIRST)) {
-        dark = narrow_looks(picture, at, soft, nearest).x;
+        dark = narrow_looks(own, at, soft, nearest).x;
     }
 
     // High above the ground it is lost in the light of the sky.
-    let near = 1.0 - smoothstep(4.0, 12.0, between);
+    let near = (1.0 - smoothstep(14.0, 22.0, between)) * mix(1.0, 0.72, smoothstep(0.0, 2.5, between));
     return f.light.w * faces * near * dark / f32(SECOND) * open / f32(GROUND);
 }
 

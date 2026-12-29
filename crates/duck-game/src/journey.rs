@@ -406,6 +406,14 @@ impl Game for Journey {
         matches!(&self.place, Place::Between(between) if between.is_loading())
     }
 
+    fn is_in_hand(&self) -> bool {
+        self.level().is_some_and(|level| {
+            let world = level.stage().world();
+            let is_quiet = !world.play.is_away && !world.effects.hides_scene && world.session.departure.is_none();
+            !self.is_in(FIRST_LEVEL) && is_quiet && world.play.hero.is_some_and(|hero| plates::is_players(world, hero))
+        })
+    }
+
     fn next_level(&self) -> Option<NextLevel<'_>> {
         match &self.place {
             Place::Between(between) => between.reads_next(),

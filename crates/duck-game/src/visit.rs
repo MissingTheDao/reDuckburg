@@ -5,6 +5,7 @@ use crate::extra_lines::{self, ExtraLines, Heard};
 use crate::own_saves::Sign;
 use crate::looked_at;
 use crate::pickups;
+use crate::button_hint::ButtonHint;
 use crate::own_suns::own_sun;
 use crate::prompts;
 use crate::screen_page;
@@ -17,7 +18,7 @@ use duck_seam::{Assets, Game, MenuWish, OwnMenu, ScreenWish, StepCause, StepInpu
 use osp_engine::cast::Cast;
 use osp_engine::draw::{DrawList, Fills, TextureId};
 use osp_engine::effects::backcloth::Backcloth;
-use osp_engine::effects::{Looks, OwnLine, Picture, Prompts};
+use osp_engine::effects::{Looks, OwnLine, Picture, Prompts, Wish};
 use osp_engine::figure_shadows::FigureLights;
 use osp_engine::look::{Elapsed, Reader, SurfaceId, Surfaces, TextureName};
 use osp_engine::progress::Passage;
@@ -25,7 +26,7 @@ use osp_engine::math::{asin, atan2, cross, normalized, sin_cos, Vec3};
 use osp_engine::scene::SceneNode;
 use osp_engine::seen::Sight;
 use osp_engine::session::Moment;
-use osp_engine::sides::{widest_sight, Sides};
+use osp_engine::sides::{sight_to_spare, widest_sight, Sides};
 use osp_engine::sound::EventId;
 use osp_engine::scenery::{camera, Scenery};
 use osp_engine::transform::Transform;
@@ -86,6 +87,9 @@ pub struct Visit {
     pictures: Vec<SurfaceId>,
     /// Where its texts name keys.
     prompts: Prompts,
+    button_hint: ButtonHint,
+    /// The picture of Donald's thoughts.
+    cloud: Option<TextureId>,
     /// Until the first step hands them over.
     /// Texture of the picture behind a menu, and the name of that picture.
     cover: TextureId,
@@ -300,6 +304,7 @@ impl Visit {
         let assets = Some(Assets { textures, sounds: sounds.samples, letters });
         let events = start.events.clone();
         let eye = Eye::of(&place);
+        let cloud = surfaces.textures().position(|t| t.path.to_ascii_lowercase().ends_with("donald\\prop_cloud.tga")).map(|i| TextureId(i as u32));
         let figure_lights = FigureLights::new(Some(own_sun(&start.name)));
         let name = start.name.clone();
         let stage = Stage::arrive(start, sounds.bank, period, passage, devices).ok_or_else(|| missing("hero"))?;
@@ -330,6 +335,8 @@ impl Visit {
             voices_begun: 0,
             extra_lines: ExtraLines::default(),
             plates_page: PlatesPage::default(),
+            button_hint: ButtonHint::default(),
+            cloud,
             sides: Sides::default(),
             name,
         })
@@ -368,8 +375,8 @@ impl Visit {
             let is_there = |room| fills(room) != Fills::No && self.scenery.reaches_into(world, room, &sight);
             besides.extend(self.sides.look(&self.scenery, sector, eye, is_there).iter().map(|room| (*room, fills(*room))));
         }
-        let early = Some(&sight).filter(|_| list.filled_sides && is_of_the_game && !world.effects.hides_scene);
-        if let Some(sight) = early {
+        let early = (list.filled_sides && is_of_the_game && !world.effects.hides_scene).then(|| sight_to_spare(&shot.place, shot.opening));
+        if let Some(sight) = &early {
             let new = self.cast.newly_waiting(world, self.scenery.in_sight_with(sector, &besides).map(|room| room.sector), sight);
             if !new.is_empty() {
                 let looks = self.stage.rehearse(&new);
@@ -378,12 +385,15 @@ impl Visit {
         }
         self.scenery.draw_with(world, &self.surfaces, sector, camera, Some((&besides, &sight)), list);
         let moment = self.stage.moment();
-        self.cast.draw_at(world, &self.surfaces, self.scenery.in_sight_with(sector, &besides), Some((&self.figure_lights, moment)), early, list);
+        self.cast.draw_at(world, &self.surfaces, self.scenery.in_sight_with(sector, &besides), Some((&self.figure_lights, moment)), early.as_ref(), list);
         let looks = Looks { surfaces: &self.surfaces, of_pictures: &self.pictures };
         world.effects.draw_particles(looks, 1.0 / self.period, list);
+        if let Some(buttons) = list.buttons.filter(|_| list.button_hints && is_of_the_game) {
+            self.button_hint.draw(world, buttons.0[Wish::Hit as usize], self.cloud, moment, list);
+        }
         // The renderer begins with a black screen, so what lies outside the picture's window is black.
         let window = world.window.rect(list.screen);
-        list.views[first].rect = window;
+        list.views[first..].iter_mut().for_each(|view| view.rect = window);
         Some(first)
     }
 
@@ -433,6 +443,10 @@ impl Game for Visit {
         self.stage.turn_camera(if self.own_camera { f32::from(cause.input.camera[0]) / 32767.0 } else { 0.0 });
         let voices = self.stage.step(cause.step_ms, &for_donald, &cause.voices);
         self.follow_figure_lights(cause.step_ms as f32 / 1000.0);
+        let looks = Looks { surfaces: &self.surfaces, of_pictures: &self.pictures };
+        let world = self.stage.world();
+        let is_told = !world.minds.offers.is_empty() && world.effects.shows_key_to_hit(looks, &self.prompts);
+        self.button_hint.step(world, is_told, cause.step_ms as f32 / 1000.0);
         for (picture, slide) in self.stage.take_slides() {
             self.surfaces.slide(self.pictures[picture.index()], slide);
         }

@@ -24,14 +24,22 @@ pub struct Spot {
     pub(crate) repeats: f32,
     pub(crate) color: crate::draw::Rgba8,
     pub(crate) opacity: f32,
+    /// Its picture is not empty at the edge, so it has to fade towards it.
+    pub(crate) fades: bool,
+    /// The lowest place of what it was made of.
+    pub(crate) lowest: f32,
 }
 
 /// So far above what it lies on, as in the original.
 const ABOVE: f32 = 0.03;
+/// A disc of the scene is large, and its pieces are, too. So it lies on the lowest of what is close together, and above all of it.
+const ABOVE_ALL: f32 = 0.09;
 /// What is farther above or below the center than this has no part of the spot.
 const REACH: [f32; 2] = [-2.0, 0.6];
 /// Walls have none, either.
 const STEEP: f32 = 0.3;
+/// A disc has none on what is steeper than the ground: roots and rocks.
+const STEEP_FOR_A_DISC: f32 = 0.8;
 /// Cells of the square, from one side to the other: the fading is even within each.
 const CELLS: usize = 8;
 /// Where it begins to fade, as a share of the way to the edge.
@@ -48,6 +56,36 @@ struct Corner {
 }
 
 impl Spot {
+    /// The flat disc that some items of the last view are, if they are one.
+    pub(crate) fn of_a_disc(list: &DrawList, items: std::ops::Range<usize>, actor: Id<SceneNode>) -> Option<Self> {
+        let view = list.views.last()?;
+        let first = view.items.get(items.start)?;
+        let all: Vec<[f32; 3]> = view.items[items].iter().flat_map(|i| triangles(list, i)).flatten().collect();
+        let bounds = |i: usize| all.iter().fold((f32::MAX, f32::MIN), |(low, high), p| (low.min(p[i]), high.max(p[i])));
+        let [x, y, z] = [0, 1, 2].map(bounds);
+        let half = |(low, high): (f32, f32)| (high - low) / 2.0;
+        let color = list.vertices[list.indices[first.indices.start as usize] as usize].color;
+        // Round, so it does not matter how it is turned.
+        let radius = half(x).min(half(y));
+        (radius > 0.0).then(|| Self {
+            actor,
+            center: [x, y, z].map(|(low, high)| (low + high) / 2.0),
+            normal: [0.0, 0.0, 1.0],
+            sides: [[radius, 0.0], [0.0, radius]],
+            material: first.material,
+            repeats: 1.0,
+            color,
+            opacity: f32::from(color.0[3]) / 255.0,
+            fades: false,
+            lowest: z.0,
+        })
+    }
+
+    /// How far above and below its middle it looks for ground, as a multiple of what Donald's does: a large one needs more on a hill.
+    fn reach(&self) -> f32 {
+        hypot(self.sides[0][0], self.sides[0][1]).max(1.0)
+    }
+
     fn corner(&self, at: [f32; 3]) -> Corner {
         let way = [at[0] - self.center[0], at[1] - self.center[1]];
         Corner { on: self.sides.map(|s| (way[0] * s[0] + way[1] * s[1]) / (s[0] * s[0] + s[1] * s[1])), at }
@@ -68,10 +106,12 @@ impl Spot {
         let [a, b] = corner.on;
         let far = hypot(a, b);
         let mut color = self.color;
-        color.0[3] = (f32::from(color.0[3]) * ((1.0 - far) / (1.0 - FADES)).clamp(0.0, 1.0)).round() as u8;
+        if self.fades {
+            color.0[3] = (f32::from(color.0[3]) * ((1.0 - far) / (1.0 - FADES)).clamp(0.0, 1.0)).round() as u8;
+        }
         let [x, y, z] = corner.at;
         // The original keeps pictures with the lowest row first.
-        Vertex { pos: [x, y, z + ABOVE], uv: [(1.0 - b) / 2.0 * self.repeats, 1.0 - (1.0 - a) / 2.0 * self.repeats], color }
+        Vertex { pos: [x, y, z + if self.fades { ABOVE } else { ABOVE_ALL }], uv: [(1.0 - b) / 2.0 * self.repeats, 1.0 - (1.0 - a) / 2.0 * self.repeats], color }
     }
 }
 
@@ -202,6 +242,23 @@ fn seen_from(list: &DrawList, item: &Item, grounds: &[[f32; 3]]) -> f32 {
     disc.reduce(f32::max).map_or(f32::MIN, |middle| middle - FRAME)
 }
 
+/// The discs of plates in a view, by the numbers of their items, and whether each is open.
+pub fn discs(list: &DrawList, view: usize) -> Vec<(usize, bool)> {
+    let items = &list.views[view].items;
+    let middles = |part: PlatePart| -> Vec<[f32; 3]> {
+        items.iter().filter(|i| i.plate == Some(part)).filter_map(|item| {
+            let (sum, count) = triangles(list, item).flatten().fold(([0.0; 3], 0.0), |(sum, count), p| ([0, 1, 2].map(|i| sum[i] + p[i]), count + 1.0));
+            (count > 0.0).then(|| sum.map(|v: f32| v / count))
+        }).collect()
+    };
+    let (grounds, vortexes) = (middles(PlatePart::Ground), middles(PlatePart::Vortex));
+    if grounds.is_empty() {
+        return vec![];
+    }
+    let is_over = |item: &Item, of: &[[f32; 3]]| seen_from(list, item, of) > f32::MIN;
+    items.iter().enumerate().filter(|(_, i)| i.is_ground && i.material.depth_write && i.material.blend.is_sorted() && is_over(i, &grounds)).map(|(n, i)| (n, is_over(i, &vortexes))).collect()
+}
+
 /// Twice the area of a triangle on the square: less than 0 if it is turned the other way round.
 fn turn([a, b, c]: &[Corner; 3]) -> f32 {
     (b.on[0] - a.on[0]) * (c.on[1] - a.on[1]) - (b.on[1] - a.on[1]) * (c.on[0] - a.on[0])
@@ -209,13 +266,13 @@ fn turn([a, b, c]: &[Corner; 3]) -> f32 {
 
 /// In some places two pieces of ground lie on each other, or hardly apart. Then the spot has to be on one of them only, or it is twice as dark there: on the
 /// upper one, and on the first of two that are equally high.
-fn is_doubled(solid: &[(Cull, [Corner; 3])], number: usize, middle: &Corner) -> bool {
+fn is_doubled(solid: &[(Cull, [Corner; 3])], number: usize, middle: &Corner, on_the_lowest: bool) -> bool {
     const SAME: f32 = 0.002;
     let (cull, own) = &solid[number];
     solid.iter().enumerate().any(|(i, (other_cull, other))| {
         // What is turned away from the eye covers nothing.
         let is_alike = i != number && other_cull == cull && (*cull == Cull::None || turn(other) * turn(own) > 0.0);
-        let above = is_alike.then(|| height_at(other, middle.on)).flatten().map(|z| z - middle.at[2]);
+        let above = is_alike.then(|| height_at(other, middle.on)).flatten().map(|z| if on_the_lowest { middle.at[2] - z } else { z - middle.at[2] });
         above.is_some_and(|above| above > SAME && above < ABOVE * 2.0 || above.abs() <= SAME && i < number)
     })
 }
@@ -245,17 +302,17 @@ pub(crate) fn lay(list: &mut DrawList) {
     for (number, item) in view.items.iter().enumerate().filter(|(_, i)| i.is_ground && i.material.depth_write) {
         for at in triangles(list, item) {
             for ((((spot, solid), glass), is_there), vortex) in spots.iter().zip(&mut solid).zip(&mut glass).zip(&mut is_there).zip(&mut vortex) {
-                let [low, high] = REACH.map(|r| r + spot.center[2]);
+                let [low, high] = REACH.map(|r| r * spot.reach() + spot.center[2]);
                 if at.iter().all(|p| p[2] < low) || at.iter().all(|p| p[2] > high) {
                     continue;
                 }
                 let corners = at.map(|p| spot.corner(p));
                 let is_beside = |i: usize| corners.iter().all(|c| c.on[i] <= -1.0) || corners.iter().all(|c| c.on[i] >= 1.0);
-                if is_beside(0) || is_beside(1) || is_steep(&at) {
+                if is_beside(0) || is_beside(1) || is_steep(&at, if spot.fades { STEEP } else { STEEP_FOR_A_DISC }) {
                     continue;
                 }
                 const NEAR: f32 = 0.5;
-                *is_there |= height_at(&corners, [0.0; 2]).is_some_and(|z| (z - spot.center[2]).abs() < NEAR);
+                *is_there |= height_at(&corners, [0.0; 2]).is_some_and(|z| (z - spot.center[2]).abs() < NEAR * spot.reach());
                 if item.plate == Some(PlatePart::Vortex) {
                     *vortex = vortex.or(height_at(&corners, [0.0; 2]));
                 }
@@ -291,7 +348,7 @@ pub(crate) fn lay(list: &mut DrawList) {
         let is_open = vortex.is_some_and(|height| glass.covers(height));
         if is_there && !is_open {
             for (i, (cull, corners)) in solid.iter().enumerate() {
-                below.add(&spot, *cull, corners, f32::MIN, |middle| is_doubled(&solid, i, middle));
+                below.add(&spot, *cull, corners, f32::MIN, |middle| is_doubled(&solid, i, middle, !spot.fades));
             }
             glass.below.iter().for_each(|(item, cull, corners)| upon.add(&spot, *cull, corners, lowest[item], |middle| glass.is_covered(*item, middle)));
         } else if !is_open {
@@ -319,11 +376,11 @@ fn triangles<'a>(list: &'a DrawList, item: &'a Item) -> impl Iterator<Item = [[f
     place.into_iter().flat_map(move |place| indices.as_chunks::<3>().0.iter().map(move |t| t.map(|i| transform(place, list.vertices[i as usize].pos))))
 }
 
-fn is_steep([a, b, c]: &[[f32; 3]; 3]) -> bool {
+fn is_steep([a, b, c]: &[[f32; 3]; 3], limit: f32) -> bool {
     let [p, q] = [b, c].map(|v| [v[0] - a[0], v[1] - a[1], v[2] - a[2]]);
     let normal = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
     let length = normal.iter().map(|n| n * n).sum::<f32>().sqrt();
-    normal[2].abs() <= STEEP * length
+    normal[2].abs() <= limit * length
 }
 
 #[cfg(test)]
@@ -346,7 +403,7 @@ mod tests {
         steps.iter().for_each(|(way, z)| ground(&mut list, *way, *z));
         let drawn = list.indices.len();
         let sides = [[1.0, 0.0], [0.0, 1.0]];
-        list.spots.push(Spot { actor: Id::new(0), center: [0.0; 3], normal: [0.0, 0.0, 1.0], sides, material: Material::default(), repeats: 2.0, color: Rgba8([0, 0, 0, 200]), opacity: 1.0 });
+        list.spots.push(Spot { actor: Id::new(0), center: [0.0; 3], normal: [0.0, 0.0, 1.0], sides, material: Material::default(), repeats: 2.0, color: Rgba8([0, 0, 0, 200]), opacity: 1.0, fades: true, lowest: 0.0 });
         lay(&mut list);
         assert_eq!(list.shown.len(), 1);
         list.indices[drawn..].as_chunks::<3>().0.iter().map(|t| t.map(|i| list.vertices[i as usize])).collect()
@@ -397,7 +454,7 @@ mod tests {
         list.views[0].items.iter_mut().for_each(|i| i.material.blend = crate::draw::Blend::Alpha);
         let drawn = list.indices.len();
         let sides = [[1.0, 0.0], [0.0, 1.0]];
-        list.spots.push(Spot { actor: Id::new(0), center: [0.0; 3], normal: [0.0, 0.0, 1.0], sides, material: Material::default(), repeats: 2.0, color: Rgba8([0, 0, 0, 200]), opacity: 1.0 });
+        list.spots.push(Spot { actor: Id::new(0), center: [0.0; 3], normal: [0.0, 0.0, 1.0], sides, material: Material::default(), repeats: 2.0, color: Rgba8([0, 0, 0, 200]), opacity: 1.0, fades: true, lowest: 0.0 });
         lay(&mut list);
         assert!(list.indices.len() > drawn && list.indices[drawn..].iter().all(|i| list.vertices[*i as usize].pos[2] == ABOVE));
         assert!(list.views[0].items[2..].iter().all(|i| i.sorts_after == Some(-0.1)));
@@ -417,7 +474,7 @@ mod tests {
             }
             let ground = list.views[0].items.len();
             let sides = [[1.0, 0.0], [0.0, 1.0]];
-            list.spots.push(Spot { actor: Id::new(0), center: [0.0; 3], normal: [0.0, 0.0, 1.0], sides, material: Material::default(), repeats: 2.0, color: Rgba8([0, 0, 0, 200]), opacity: 1.0 });
+            list.spots.push(Spot { actor: Id::new(0), center: [0.0; 3], normal: [0.0, 0.0, 1.0], sides, material: Material::default(), repeats: 2.0, color: Rgba8([0, 0, 0, 200]), opacity: 1.0, fades: true, lowest: 0.0 });
             lay(&mut list);
             if has_glass && is_there {
                 assert!(list.vertices[ground * 4..].iter().any(|v| v.pos[2] == ABOVE), "on shallow water, too");
@@ -433,6 +490,26 @@ mod tests {
             let twice = laid(&[([-10.0, 10.0], 0.0), ([0.0, 10.0], height)]);
             assert!((area(&twice) - once).abs() < 1e-3, "{height}: {} is not {once}", area(&twice));
         }
+    }
+
+    #[test]
+    fn a_large_flat_disc_lies_whole_on_a_slope() {
+        let camera = Camera { world_to_view: IDENTITY, scale: [1.0; 2], center: [0.0; 2], near: 1.0 };
+        let mut list = DrawList { views: vec![View { rect: [0.0, 0.0, 640.0, 480.0], camera, clear: None, items: vec![] }], ..Default::default() };
+        // It rises by a half for each unit.
+        let corner = |x: f32, y: f32, z: f32| Vertex { pos: [x, y, z], uv: [0.0; 2], color: Rgba8([0, 0, 0, 200]) };
+        list.is_ground = true;
+        list.push(Space::World { object_to_world: IDENTITY }, Material::default(), &[corner(-9.0, -9.0, -4.5), corner(9.0, -9.0, 4.5), corner(9.0, 9.0, 4.5), corner(-9.0, 9.0, -4.5)], &[[0, 1, 2], [0, 2, 3]]);
+        list.is_ground = false;
+        list.push(Space::World { object_to_world: IDENTITY }, Material::default(), &[corner(-4.0, -4.0, 0.1), corner(4.0, -4.0, 0.1), corner(4.0, 4.0, 0.1), corner(-4.0, 4.0, 0.1)], &[[0, 1, 2], [0, 2, 3]]);
+        let spot = Spot::of_a_disc(&list, 1..2, Id::new(0)).expect("a disc");
+        assert_eq!((spot.sides, spot.color.0[3]), ([[4.0, 0.0], [0.0, 4.0]], 200));
+        let drawn = list.indices.len();
+        list.spots.push(spot);
+        lay(&mut list);
+        let laid: Vec<[Vertex; 3]> = list.indices[drawn..].as_chunks::<3>().0.iter().map(|t| t.map(|i| list.vertices[i as usize])).collect();
+        assert!(laid.iter().flatten().all(|v| (v.pos[2] - ABOVE_ALL - v.pos[0] / 2.0).abs() < 1e-3 && v.color.0[3] == 200));
+        assert!((area(&laid) - (64.0 - 4.0)).abs() < 1e-2, "{}", area(&laid));
     }
 
     #[test]

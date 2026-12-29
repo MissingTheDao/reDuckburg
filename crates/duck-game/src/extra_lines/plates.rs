@@ -38,7 +38,7 @@ pub fn can_open(world: &World) -> bool {
 }
 
 /// Everybody who takes Donald away from the player sets his first variable to 0, and back to 1 at the end. In his first behaviour he has only just come.
-fn is_players(world: &World, hero: Id<SceneNode>) -> bool {
+pub fn is_players(world: &World, hero: Id<SceneNode>) -> bool {
     let mind = world.actors[world.actor_id(hero).index()].brain.as_ref().and_then(|b| b.mind.as_ref());
     mind.is_some_and(|mind| {
         let has_begun = mind.intelligence.as_ref().is_some_and(|r| r.behaviour != r.first);

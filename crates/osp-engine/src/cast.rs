@@ -2,7 +2,7 @@
 
 use crate::draw::{Blend, DrawList, FigureShadow, Fills, Space, Sticks, Vertex, View, What, IDENTITY as IDENTITY_VIEW};
 use crate::figure::{ObjectList, State};
-use crate::figure_shadows::{FigureLights, OwnShadow};
+use crate::figure_shadows::FigureLights;
 use crate::light::Light;
 use crate::limbs::{LimbLook, Mixture};
 use crate::look::{moved_in_the_world, surface, Manner, Mesh, Reader, SurfaceId, Surfaces};
@@ -231,42 +231,60 @@ fn middle(list: &DrawList, item: usize) -> Option<Vec3> {
     Some(std::array::from_fn(|i| (low[i] + high[i]) / 2.0))
 }
 
-/// How the round spot looks beside a shadow in the actor's own shape: how strong it is and how large, each as a multiple of the original's.
-/// `size` is the original's at this height.
-///
-/// Where the shape is clear and lies on the ground below, one of the two is there at a time: the shape for who stands or hops, the spot for who is high. The original's
-/// spot gets smaller with the height, just where it is needed most. This one grows a little, and darker.
-fn beside_own_shape(own: &OwnShadow, height: f32, size: f32) -> (f32, f32) {
-    /// Up to the first the shape is too faint to do without the spot, at the second the spot is not needed. In nearly all rooms one light counts
-    /// and the shape is clear. In the house, with its dark floor, lamps from more than one side leave 0.76, and there most of the spot stays.
-    const CLEAR: [f32; 2] = [0.7, 1.0];
-    /// Below this the light is almost even.
-    const EVEN: f32 = 0.2;
-    /// From the first of these heights to the second it gets this much stronger and larger than the original's on the ground.
-    const HEIGHTS: [f32; 2] = [6.0, 12.5];
-    const STRONGER: f32 = 0.5;
-    const LARGER: f32 = 0.25;
-    const ON_THE_GROUND: f32 = 0.65;
-    let share = |[from, to]: [f32; 2], x: f32| ((x - from) / (to - from)).clamp(0.0, 1.0);
-    let (instead, up) = (share(CLEAR, own.clear) * own.beside, share(HEIGHTS, height));
-    // High up it grows wherever the shape lies. Only in light that is almost even all is as in the original, because there no shape is.
-    let grows = own.high * share([0.02, EVEN], own.clear);
-    let strength = (1.0 - instead + instead * own.high) * (1.0 + STRONGER * up * grows);
-    let larger = ON_THE_GROUND * (1.0 + LARGER * up) / size;
-    (strength, 1.0 + grows * (larger - 1.0))
+/// A shadow that the scene has as a flat disc sinks into a hill. Here it lies on the ground, like the round spots.
+fn lay_discs(first: usize, actor: Id<SceneNode>, surfaces: &Surfaces, list: &mut DrawList) {
+    let Some(view) = list.views.len().checked_sub(1) else { return };
+    for i in first..list.item_count() {
+        let is_shadow = list.views[view].items[i].material.texture.is_some_and(|t| surfaces.is_shadow(t));
+        if let Some(spot) = Spot::of_a_disc(list, i..i + 1, actor).filter(|_| is_shadow) {
+            // The item stays, empty, because others are known by their numbers.
+            let indices = &mut list.views[view].items[i].indices;
+            indices.end = indices.start;
+            list.spots.push(spot);
+        }
+    }
+}
+
+/// Who jumps over a disc of the scene has two shadows then. Low down their own shape counts, and high above, where it would be faint, the disc.
+fn give_way_to_discs(list: &mut DrawList) {
+    /// Between these heights one gives way to the other.
+    const HIGH: [f32; 2] = [8.0, 13.0];
+    let Some(view) = list.views.len().checked_sub(1) else { return };
+    for i in 0..list.spots.len() {
+        if list.spots[i].fades {
+            continue;
+        }
+        let ([x, y, z], radius) = (list.spots[i].center, list.spots[i].sides[0][0]);
+        let over = list.figure_shadows.iter().enumerate().filter(|(_, f)| f.view == view && !f.is_main).filter_map(|(n, f)| {
+            let disc = Spot::of_a_disc(list, f.items.clone(), list.spots[i].actor)?;
+            let is_over = hypot(disc.center[0] - x, disc.center[1] - y) < radius;
+            is_over.then(|| (n, disc.sides[0][0], disc.lowest))
+        });
+        // The largest: butterflies pass there, too.
+        let Some((n, _, lowest)) = over.max_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+        let share = ((lowest - z - HIGH[0]) / (HIGH[1] - HIGH[0])).clamp(0.0, 1.0);
+        let share = share * share * (3.0 - 2.0 * share);
+        list.figure_shadows[n].dark *= 1.0 - share;
+        let color = &mut list.spots[i].color.0[3];
+        *color = (f32::from(*color) * share).round() as u8;
+    }
 }
 
 /// Lets an actor throw a shadow: its items are those of the last view from `first` on. Says whether it does. All actors can, because no shadow
 /// is painted for what moves or can go away.
-fn throw_shadow(first: usize, to_light: Vec3, dark: f32, list: &mut DrawList) -> bool {
+fn throw_shadow(first: usize, to_light: Vec3, dark: f32, is_main: bool, list: &mut DrawList) -> bool {
     let Some(view) = list.views.len().checked_sub(1) else { return false };
     let items = first..list.item_count();
+    // The plates lie flat on the ground, and there are up to a dozen of them in one picture: nobody would see theirs, and weak graphics would feel them.
+    if list.views[view].items[items.clone()].iter().any(|i| i.plate.is_some()) {
+        return false;
+    }
     // Glass, light and smoke let through what falls on them, and a flat picture that turns to the eye has no shape.
     let is_solid = list.views[view].items[items.clone()]
         .iter()
         .any(|i| matches!(i.material.blend, Blend::Opaque | Blend::Cutout) && i.material.depth_write && matches!(i.space, Space::World { .. }));
     if is_solid {
-        list.figure_shadows.push(FigureShadow { view, items, to_light, dark });
+        list.figure_shadows.push(FigureShadow { view, items, to_light, dark, is_main });
     }
     is_solid
 }
@@ -334,7 +352,7 @@ impl Cast {
     }
 
     /// As [`Self::draw`], and with `light` the figures throw shadows in their own shapes if the list wants them: at that moment between two steps. `early` is what a
-    /// wide picture can see: those of [`Self::newly_waiting`] are drawn there although the game's own camera has not seen them, but not in the middle.
+    /// wide picture can see: those of [`Self::newly_waiting`] are drawn there although the game does not show them yet.
     pub fn draw_at<'a>(
         &self,
         world: &World,
@@ -349,8 +367,9 @@ impl Cast {
         const AWAKE: u8 = 0x04;
         // The original has room for this many.
         const MOST_SHADOWS: usize = 10;
-        /// How much light a shadow in an own shape takes away where the light is clear.
-        const DARK: f32 = 0.7;
+        /// How much light a shadow in an own shape takes away where the figure touches the ground.
+        const DARK: f32 = 0.92;
+        const UP: Vec3 = [0.0, 0.0, 1.0];
         let mut shadows = 0;
         for InSight { sector, lights, fog, fills } in sectors {
             let is_near = world.effects.hides_scene || list.sight.as_ref().is_none_or(|sight| world.sees_actors_of(sector, sight));
@@ -368,13 +387,19 @@ impl Cast {
                 if node.flags & node_flag::LEFT_OUT != 0 || !stays || !is_drawn {
                     continue;
                 }
-                // Without a shadow in its own shape, which would reach into the middle.
+                let has_spot = standard.custom & custom::SHADOW != 0;
                 let how = self.waiting.get(&actor.index()).copied().flatten();
                 if how.is_some() && early.is_some_and(|sight| world.waits_to_be_seen(*actor, sector, sight)) {
-                    list.fills = if fills.is_own() { Fills::OwnBeside } else { Fills::Beside };
+                    list.fills = if fills.is_own() { Fills::OwnIfWide } else { Fills::Beside };
                     list.takes_shadows = standard.custom & custom::TAKES_SHADOWS != 0;
-                    self.draw_actor(world, surfaces, *actor, lights, Air::Of { fog }, how, list);
+                    let first = list.item_count();
+                    let fade = self.draw_actor(world, surfaces, *actor, lights, Air::Of { fog }, how, list);
                     (list.fills, list.takes_shadows) = (fills, false);
+                    // The same shadow as when the game shows it. In rooms that the game does not draw nobody throws one.
+                    if let Some((figure_lights, _)) = light.filter(|_| fills == Fills::No) {
+                        let to_light = if has_spot { UP } else { figure_lights.at_rest(lights) };
+                        throw_shadow(first, to_light, DARK * fade * node.opacity / 255.0, has_spot, list);
+                    }
                 }
                 if standard.flags & AWAKE == 0 {
                     continue;
@@ -385,22 +410,25 @@ impl Cast {
                 list.takes_shadows = standard.custom & custom::TAKES_SHADOWS != 0;
                 let fade = if is_hidden { 1.0 } else { self.draw_actor(world, surfaces, *actor, lights, Air::Of { fog }, None, list) };
                 list.takes_shadows = false;
-                let own_shape = light.and_then(|(lights, moment)| lights.of(*actor, moment)).filter(|_| !is_hidden);
-                let own_shape = own_shape.filter(|own| {
+                if list.fitted_spots {
+                    lay_discs(first, *actor, surfaces, list);
+                }
+                let to_light = light.and_then(|(lights, moment)| lights.of(*actor, moment)).filter(|_| !is_hidden);
+                let has_own_shape = to_light.is_some_and(|to_light| {
                     let opacity = fade * node.opacity / 255.0;
-                    throw_shadow(first, own.to_light, DARK * own.clear * (1.0 - own.high) * opacity, list)
+                    throw_shadow(first, if has_spot { UP } else { to_light }, DARK * opacity, has_spot, list)
                 });
-                if standard.custom & custom::SHADOW != 0 && fade != 0.0 && shadows < MOST_SHADOWS {
-                    shadows += usize::from(self.draw_shadow(world, surfaces, *actor, sector, fade, fog, own_shape, list));
+                if has_spot && !has_own_shape && fade != 0.0 && shadows < MOST_SHADOWS {
+                    shadows += usize::from(self.draw_shadow(world, surfaces, *actor, sector, fade, fog, list));
                 }
             }
             list.fills = Fills::No;
         }
+        give_way_to_discs(list);
         crate::spots::lay(list);
     }
 
-    /// A picture on the ground below an actor, turned like it and smaller the higher it is. Says whether there is one. `own_shape`:
-    /// the shadow in the actor's own shape beside it, if there is one.
+    /// A picture on the ground below an actor, turned like it and smaller the higher it is. Says whether there is one.
     #[expect(clippy::too_many_arguments, reason = "all of them belong to the actor or to the picture")]
     fn draw_shadow(
         &self,
@@ -410,7 +438,6 @@ impl Cast {
         sector: Id<SceneNode>,
         fade: f32,
         fog: Option<u8>,
-        own_shape: Option<OwnShadow>,
         list: &mut DrawList,
     ) -> bool {
         /// How fast it gets smaller with the height, and how far it is above the ground.
@@ -428,11 +455,6 @@ impl Cast {
         }
         let length = hypot(ahead, aside);
         let size = 1.0 / ((place.position[2] + BEGIN - z) * SHRINKS + 1.0);
-        let (strength, larger) = own_shape.map_or((1.0, 1.0), |own| beside_own_shape(&own, place.position[2] - z, size));
-        if strength <= 0.0 {
-            return false;
-        }
-        let size = size * larger;
         let [ahead, aside] = [ahead / length * size, aside / length * size];
         let wave = world.effects.wave_for(world.nodes[ground.index()].drawing);
         let z = wave.map_or(z, |wave| on_a_wave(z, wave.strength[1], place.position[2] + BEGIN)) + ABOVE_GROUND;
@@ -444,14 +466,11 @@ impl Cast {
             (u32::MAX, 1.0)
         };
         let manner = Manner { flags, opacity, fog, ..Manner::PLAIN };
-        let (mut color, repeats) = (surfaces.unlit(surface, manner.opacity, world.session.brighter()), surfaces.repeats(surface));
-        if own_shape.is_some() {
-            color.0[3] = (f32::from(color.0[3]) * strength).round() as u8;
-        }
+        let (color, repeats) = (surfaces.unlit(surface, manner.opacity, world.session.brighter()), surfaces.repeats(surface));
         if list.fitted_spots {
             let sides = [[ahead * along, aside * along], [-aside * across, ahead * across]];
             let material = surfaces.material_at(surface, manner, None);
-            list.spots.push(Spot { actor, center: [x, y, z - ABOVE_GROUND], normal: n, sides, material, repeats, color, opacity });
+            list.spots.push(Spot { actor, center: [x, y, z - ABOVE_GROUND], normal: n, sides, material, repeats, color, opacity, fades: true, lowest: z });
             return true;
         }
         let view = list.views.last().expect("a view before the first shadow").camera.world_to_view;
@@ -688,21 +707,6 @@ mod tests {
     use crate::transform::Transform;
     use crate::world::Clock;
     use osp_image::{Image, Link, Region, RegionKind};
-
-    #[test]
-    fn the_spot_takes_turns_with_a_clear_shape_and_stays_beside_a_faint_one() {
-        let own = |clear, high| OwnShadow { to_light: [0.0, 0.0, 1.0], clear, high, beside: 1.0 };
-        assert_eq!(beside_own_shape(&own(1.0, 0.0), 0.0, 0.65).0, 0.0, "only the shape on the ground");
-        let house = beside_own_shape(&own(0.76, 0.0), 0.0, 0.65).0;
-        assert!((0.75..0.85).contains(&house), "most of it where light comes from two sides: {house}");
-        assert_eq!(beside_own_shape(&own(0.1, 0.0), 0.0, 0.65), (1.0, 1.0), "as in the original where the light is even");
-        assert_eq!(beside_own_shape(&own(0.02, 1.0), 9.0, 0.25), (1.0, 1.0));
-        let on_a_wall = beside_own_shape(&OwnShadow { beside: 0.0, ..own(1.0, 1.0) }, 12.5, 0.2);
-        assert!(on_a_wall.0 > 1.4 && on_a_wall.1 > 3.0, "{on_a_wall:?}");
-        assert_eq!(beside_own_shape(&OwnShadow { beside: 0.0, ..own(1.0, 0.0) }, 1.0, 0.5), (1.0, 1.0), "the shape is on a wall");
-        let [low, high] = [6.0, 12.5].map(|height| beside_own_shape(&own(1.0, 1.0), height, 0.3));
-        assert!(low.0 == 1.0 && high.0 > low.0 && high.1 > low.1 && low.1 > 1.0, "{low:?} {high:?}");
-    }
 
     #[test]
     fn a_shadow_lies_on_the_top_of_a_wave() {

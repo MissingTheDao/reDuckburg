@@ -1,7 +1,7 @@
 //! Puts effects into the draw list.
 
 use super::*;
-use crate::draw::{Anchor, Blend, ButtonPicture, Cull, DrawList, Material, Rgba8, Space, Vertex, What, Wrap, IDENTITY};
+use crate::draw::{TextureId, Anchor, Blend, ButtonPicture, Buttons, Cull, DrawList, Material, Rgba8, Space, Vertex, What, Wrap, IDENTITY};
 use crate::look::{surface, Manner as DrawManner, SurfaceId, Surfaces};
 
 /// The corners of everything that has one picture: up and to the right first, then against the clock.
@@ -93,6 +93,18 @@ impl Effects {
         }
     }
 
+    /// Whether the game tells of the key for hitting by itself: beside what somebody says, or in a text such as the one at the televisions.
+    pub fn shows_key_to_hit(&self, looks: Looks, prompts: &Prompts) -> bool {
+        let of_a_text = Buttons(Wish::ALL.map(|wish| ButtonPicture { texture: TextureId(wish as u32), width: 1.0 }));
+        let hit = Wish::Hit.picture(&of_a_text).texture;
+        let key = self.key_to_hit(looks);
+        self.overlay_with(false, &[], Some((prompts, &of_a_text, 1.0))).iter().any(|q| q.button == Some(hit) || key.is_some() && texture(looks, q.picture) == key)
+    }
+
+    fn key_to_hit(&self, looks: Looks) -> Option<TextureId> {
+        texture(looks, *self.alphabets.get(KEY_TO_HIT)?)
+    }
+
     /// Adds what lies over the picture to the last view, which has to be the whole screen.
     /// `exchanged`: other letters for some lines, by their numbers. `prompts`: where the texts name
     /// buttons, for a list that asks for their pictures.
@@ -110,9 +122,8 @@ impl Effects {
         let mut quads = self.overlay_with(is_paused, exchanged, instead);
         if let Some(buttons) = &buttons {
             // The key for hitting also stands alone on the screen, as the picture that the last alphabet has of it.
-            let texture = |p: Option<Id<Picture>>| looks.surfaces.texture_of(looks.of_pictures[p?.index()]);
-            let key = self.alphabets.get(KEY_TO_HIT).and_then(|p| texture(*p));
-            let is_key = |q: &&mut Quad| q.picture.is_some() && key.is_some() && texture(q.picture) == key;
+            let key = self.key_to_hit(looks);
+            let is_key = |q: &&mut Quad| key.is_some() && texture(looks, q.picture) == key;
             quads.iter_mut().filter(is_key).for_each(|q| q.show_instead(Wish::Hit.picture(buttons), screen[1] / screen[0]));
         }
         quads.iter().for_each(|quad| quad.draw(looks, screen, list));
@@ -127,6 +138,10 @@ impl Effects {
         let quads = self.own_lines(lines, buttons.as_ref().map(|b| (b, screen[1] / screen[0])));
         quads.iter().for_each(|quad| quad.draw(looks, screen, list));
     }
+}
+
+fn texture(looks: Looks, picture: Option<Id<Picture>>) -> Option<TextureId> {
+    looks.surfaces.texture_of(looks.of_pictures[picture?.index()])
 }
 
 impl Quad {

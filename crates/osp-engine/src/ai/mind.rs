@@ -384,6 +384,9 @@ pub struct Minds {
     pub target: Option<Id<crate::scene::SceneNode>>,
     pub stick: Stick,
     pub steering: Steering,
+    /// Who waited in this step for the player to press the key for hitting, and nothing else was missing: somebody to talk to, a plate, a door. Only for
+    /// drawing; no script knows of it.
+    pub offers: Vec<Id<crate::world::Actor>>,
     /// How often scripts asked for a place behind the end of a list; see [`super::Machine::number_at`].
     pub beyond: usize,
     /// What was asked for by a number that is not known here, and how often. Something else stood in for it.
@@ -417,6 +420,7 @@ impl Default for Minds {
             target: None,
             stick: Stick::default(),
             steering: Steering::default(),
+            offers: vec![],
             beyond: 0,
             unknown: BTreeMap::new(),
             passes_over: false,

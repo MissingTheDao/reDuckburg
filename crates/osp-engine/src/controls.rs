@@ -93,6 +93,14 @@ impl World {
 }
 
 impl Controls {
+    /// The key with which Donald hits, talks and takes. Each level has another number for it, but in all of them the space key and the pad's first
+    /// button make it.
+    pub fn is_for_hitting(&self, control: Id<Control>) -> bool {
+        const SPACE: u8 = 57;
+        let made_by = |wanted: Trigger| self.bindings.iter().any(|b| b.control == control && b.trigger.has(&wanted));
+        made_by(Trigger::Key(SPACE)) && made_by(Trigger::Button(1))
+    }
+
     fn note_keys(&mut self, devices: &impl Devices) {
         let mut now = [0u64; 4];
         for code in (0..=255).filter(|c| has_name(*c) && devices.key(*c)) {
@@ -140,6 +148,11 @@ fn has_name(code: u8) -> bool {
 }
 
 impl Trigger {
+    /// Whether this is one of the things that make it. Controls that it consists of are not looked into.
+    fn has(&self, wanted: &Self) -> bool {
+        self == wanted || matches!(self, Self::Either(two) if two.iter().any(|t| t.has(wanted)))
+    }
+
     /// Looks at both sides of an "either" whatever the first says. Of several sticks the last one gives the value.
     fn is_made(&self, devices: &impl Devices, controls: &[Control], value: &mut f32) -> bool {
         match self {
@@ -223,5 +236,23 @@ impl Trigger {
             }
             _ => return Err(unknown("kind of condition for a control", kind as i16)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_for_hitting_is_known_by_what_makes_it() {
+        let two = |a, b| Trigger::Either(Box::new([a, b]));
+        let triggers = [
+            two(two(two(two(Trigger::Button(1), Trigger::Key(57)), Trigger::Key(46)), Trigger::Key(48)), Trigger::Key(31)),
+            two(Trigger::Button(1), Trigger::Key(14)),
+            two(Trigger::Button(2), Trigger::Key(57)),
+        ];
+        let bindings = triggers.into_iter().zip(0..).map(|(trigger, i)| Binding { control: Id::new(i), trigger, is_on: true }).collect();
+        let controls = Controls { bindings, ..Controls::default() };
+        assert_eq!([0, 1, 2, 3].map(|i| controls.is_for_hitting(Id::new(i))), [true, false, false, false]);
     }
 }

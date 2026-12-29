@@ -135,6 +135,10 @@ struct Texture {
     flags: u32,
     wrap: u8,
     plate: Option<draw::PlatePart>,
+    /// Lava, light and lightning: no shadow is seen on them.
+    is_light: bool,
+    /// A soft dark disc that the scene has below the first boss. The game puts it flat on the ground, which is a hill there.
+    is_shadow: bool,
 }
 
 /// Textures that a surface shows in turn.
@@ -163,8 +167,8 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// It shines by itself, like lava: no shadow is seen on it. Most surfaces have a glow of a tenth, and those from a half on are white hot.
-    fn shines(&self) -> bool {
+    /// It may shine by itself, like lava. Most surfaces have a glow of a tenth.
+    fn glows(&self) -> bool {
         const HOT: f32 = 0.45;
         self.glow.iter().any(|c| *c >= HOT)
     }
@@ -221,6 +225,11 @@ impl Surfaces {
 
     pub fn surface(&self, id: SurfaceId) -> &Surface {
         &self.surfaces[id.0 as usize]
+    }
+
+    /// See [`Texture::is_shadow`].
+    pub(crate) fn is_shadow(&self, id: TextureId) -> bool {
+        self.textures[id.0 as usize].is_shadow
     }
 
     /// Whether one surface shows both of these textures in turn.
@@ -496,7 +505,8 @@ impl Mesh {
         list.is_ground = takes_shadows;
         for patch in &self.patches {
             let surface = surfaces.surface(patch.surface);
-            list.takes_shadows = takes_shadows && !surface.shines();
+            let is_light = surface.texture.is_none_or(|t| surfaces.textures[t.0 as usize].is_light);
+            list.takes_shadows = takes_shadows && !(surface.glows() && is_light);
             list.plate = surface.texture.and_then(|t| surfaces.textures[t.0 as usize].plate);
             let material = surfaces.material(patch.surface, manner);
             let scale = surfaces.repeats(patch.surface);
@@ -668,7 +678,11 @@ impl<'a> Reader<'a> {
             Some("wp_space.tga") => Some(draw::PlatePart::Ground),
             _ => None,
         };
-        self.surfaces.textures.push(Texture { name: TextureName { path, key, has_alpha }, flags, wrap: texture.wrap, plate });
+        // By what the makers called them. How strongly a surface glows says little: logs, carpets and conveyors glow, too.
+        const LIGHTS: [&str; 9] = ["autolum", "_lave_", "wp_hypno", "wp_rays", "lumiere", "eclair", "ampoule", "fx_", "\\fire"];
+        let is_light = LIGHTS.iter().any(|name| path.contains(name));
+        let is_shadow = path.ends_with("x_shad_anu.tga");
+        self.surfaces.textures.push(Texture { name: TextureName { path, key, has_alpha }, flags, wrap: texture.wrap, plate, is_light, is_shadow });
         Ok(Some(TextureId(self.texture_places.len() as u32 - 1)))
     }
 

@@ -44,8 +44,6 @@ pub enum Place {
     Unmarked,
     /// Nor in the middle of the picture, as wide as the original's.
     UnmarkedBeside,
-    /// Everywhere but in the middle, and it marks its pixels there.
-    MarksBeside,
 }
 
 /// The part of a [`Material`] that decides whether two runs of triangles can be drawn together.
@@ -106,7 +104,7 @@ impl State {
     pub fn all_that_fill() -> impl Iterator<Item = Self> {
         Self::all().filter(|s| s.depth_test && s.depth_write != s.blend.is_sorted()).flat_map(|state| {
             let marks = (!state.blend.is_sorted()).then_some(Self { place: Place::Marks, ..state });
-            marks.into_iter().chain([Place::Unmarked, Place::UnmarkedBeside, Place::MarksBeside].map(|place| Self { place, ..state }))
+            marks.into_iter().chain([Place::Unmarked, Place::UnmarkedBeside].map(|place| Self { place, ..state }))
         })
     }
 
@@ -373,18 +371,22 @@ pub fn build(list: &DrawList, shape: &Shape) -> Frame {
         assert!(list.screen[0] > 0.0 && list.screen[1] > 0.0, "a draw list needs the size of its screen");
         let screen = Screen::new(list, view, shape);
         let has_shadows = list.figure_shadows.iter().any(|f| f.view == number);
-        let is_filled = view.items.iter().any(|item| item.fills != Fills::No);
+        let is_filled = view.items.iter().any(|item| !item.fills.is_own());
         frame.has_marks |= is_filled;
-        if view.items.iter().any(|item| matches!(item.fills, Fills::Beside | Fills::OwnBeside)) {
+        if view.items.iter().any(|item| item.fills == Fills::Beside) {
             frame.middle = Some((4.0 / 3.0 / shape.aspect).min(1.0));
         }
+        // As narrow as the original's, the picture is as if what the game does not show yet were not in the list.
+        let is_wide = shape.aspect > 4.0 / 3.0 + 0.001;
         let mut batches = vec![];
         let mut runs = Vec::<Run>::with_capacity(view.items.len());
         let mut sorted: Vec<((u32, u32), State, u32)> = vec![];
         for item in &view.items {
             assert_eq!(item.indices.len() % 3, 0, "an item is made of triangles");
             let start = frame.corners.len() as u32;
-            corners(&mut frame, list, view, item, &screen);
+            if is_wide || item.fills != Fills::OwnIfWide {
+                corners(&mut frame, list, view, item, &screen);
+            }
             // Flat things have their anchor already.
             if shape.display_at_edges && !matches!(item.space, Space::Screen { .. }) {
                 screen.to_the_edge(item.edge, &mut frame.corners[start as usize..]);
@@ -394,13 +396,13 @@ pub fn build(list: &DrawList, shape: &Shape) -> Frame {
         if has_shadows {
             frame.shadows = Some(figure_shadows::build(list, number, &frame.corners, &runs)).filter(|s| !s.figures.is_empty());
         }
-        let on_items = frame.shadows.as_ref().filter(|s| s.view == number).map(|s| s.on_items.clone());
+        let on_triangles = frame.shadows.as_ref().filter(|s| s.view == number).map(|s| s.on_triangles.clone());
+        let shadows_on = |first: u32| on_triangles.as_ref().map_or(0, |on| on[first as usize / 3]);
         // What fills comes after the rest, so that the marks are all there.
         let turn = |fills: bool| view.items.iter().enumerate().filter(move |(_, item)| item.fills.is_own() != fills);
         for (i, item) in turn(false).chain(turn(true)) {
             let (start, end) = (runs[i].start as u32, runs[i].end as u32);
             let mut state = State::of(&item.material);
-            state.shadows = on_items.as_ref().map_or(0, |on| on[i]);
             // Letters and symbols stay as they are: a view without a background of its own lies over another one.
             let is_flat = matches!(item.space, Space::Screen { .. }) || view.clear.is_none();
             // Not the picture that lies behind a level: a room at the side stands before it.
@@ -408,16 +410,17 @@ pub fn build(list: &DrawList, shape: &Shape) -> Frame {
             state.place = match () {
                 _ if item.fills == Fills::Everywhere => Place::Unmarked,
                 _ if item.fills == Fills::Beside => Place::UnmarkedBeside,
-                _ if item.fills == Fills::OwnBeside => Place::MarksBeside,
                 _ if is_filled && is_solid => Place::Marks,
                 _ => Place::Any,
             };
             let is_split = shape.smooth_cutouts && !is_flat && state.is_cut_out();
             if !item.material.blend.is_sorted() {
                 state.part = if is_split { Part::Solid } else { Part::Whole };
-                let first = frame.indices.len() as u32;
-                frame.indices.extend(start..end);
-                push_batch(&mut batches, state, first..frame.indices.len() as u32);
+                for first in (start..end).step_by(3) {
+                    let at = frame.indices.len() as u32;
+                    frame.indices.extend(first..first + 3);
+                    push_batch(&mut batches, State { shadows: shadows_on(first), ..state }, at..at + 3);
+                }
                 if !is_split {
                     continue;
                 }
@@ -433,7 +436,7 @@ pub fn build(list: &DrawList, shape: &Shape) -> Frame {
                     frame.dropped += 1;
                     continue;
                 }
-                sorted.push((sort_place(triangle, item.material.decal, item.sorts_after, sorted.len() as u32), state, first));
+                sorted.push((sort_place(triangle, item.material.decal, item.sorts_after, sorted.len() as u32), State { shadows: shadows_on(first), ..state }, first));
             }
         }
         sorted.sort_unstable_by_key(|&(place, ..)| place);
@@ -681,13 +684,23 @@ mod tests {
         let mut l = list();
         l.fills = Fills::Beside;
         add(&mut l, Blend::Opaque, [2.0; 3]);
-        l.fills = Fills::OwnBeside;
+        l.fills = Fills::OwnIfWide;
         add(&mut l, Blend::Opaque, [3.0; 3]);
         l.fills = Fills::No;
         add(&mut l, Blend::Opaque, [4.0; 3]);
         let frame = build(&l, &shape(1280, 480));
         assert!(frame.has_marks && frame.middle == Some(0.5));
-        assert_eq!(frame.views[0].batches.iter().map(|b| b.state.place).collect::<Vec<_>>(), [Place::MarksBeside, Place::Marks, Place::UnmarkedBeside]);
+        // Corners for each place: the two of its own are drawn as one.
+        let places = |frame: &Frame| frame.views[0].batches.iter().map(|b| (b.state.place, b.indices.len())).collect::<Vec<_>>();
+        assert_eq!(places(&frame), [(Place::Marks, 6), (Place::UnmarkedBeside, 3)]);
+        // And in the original's own shape nowhere, nor its shadow.
+        // The light is where the eye is, so the shadow falls on the last one.
+        l.views[0].items[2].takes_shadows = true;
+        l.figure_shadows.push(osp_engine::draw::FigureShadow { view: 0, items: 1..2, to_light: [0.0, 0.0, -1.0], dark: 1.0, is_main: false });
+        assert_eq!(build(&l, &shape(1280, 480)).shadows.map(|s| s.figures.len()), Some(1));
+        let narrow = build(&l, &shape(640, 480));
+        assert_eq!(places(&narrow), [(Place::Marks, 3), (Place::UnmarkedBeside, 3)]);
+        assert!(narrow.shadows.is_none());
     }
 
     #[test]

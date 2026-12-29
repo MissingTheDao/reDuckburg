@@ -156,6 +156,7 @@ pub enum MenuRow {
     SofterMusic,
     StickCamera,
     ButtonPictures,
+    ButtonHints,
     PauseWithoutPad,
     SaveAfterLevel,
     LoadingPicture,
@@ -270,6 +271,11 @@ pub trait Game {
     /// Whether a level is read right now, also the first one after the program has started.
     fn is_loading(&self) -> bool {
         false
+    }
+
+    /// The player moves somebody: no menu, no film, no cut, nothing is loaded.
+    fn is_in_hand(&self) -> bool {
+        true
     }
 
     /// The level whose files the game reads next. Not before the last film is in memory: two who read from one disk are slower than one.

@@ -131,17 +131,22 @@ settings! {
     Picture Output sorted_triangles: Limit = Limit::At(2048), Limit::None;
     /// Fog at every pixel instead of only at the corners of a triangle.
     Picture Output smooth_fog: bool = false, true;
+    /// Where weak graphics show fewer than 50 pictures a second for a while, the picture is drawn a little smaller and shown as large as before, until there
+    /// is room again. Only with `resolution` as large as the window.
+    Picture Output smaller_when_slow: bool = false, true;
     /// Pixel centres on whole numbers, as the game's graphics system had them: flat pictures come out half a texel soft.
     Picture Output shifted_pixels: bool = true, false;
     /// Menus, letters and symbols with hard pixel edges at any size.
     Picture Output sharp_menus: bool = false, true;
-    /// Donald and the other figures throw shadows in their own shapes, away from the light that shines on them. The game has only a round spot
-    /// under Donald, which stays, fainter beside a clear shadow. Off in both to begin with: nothing else costs weak graphics as much.
-    Picture Output figure_shadows: bool = false, false;
+    /// Donald and the other figures throw shadows in their own shapes: Donald's falls straight down in place of the game's round spot, the others' away from
+    /// the main light of the room. Nothing else costs weak graphics as much.
+    Picture Output figure_shadows: bool = false, true;
     /// The round spot below a figure lies on what is seen there and is round. In the game it is a flat square that sinks into plates and whose edge is seen.
     Picture Output fitted_spots: bool = false, true;
     /// Texts show a picture of the key or button that the player has in hand, where the game writes the name of a key.
     Picture Output button_pictures: bool = false, true;
+    /// Where Donald can talk to somebody or use something, such as a plate or a door, he thinks of the button for it, in a bubble of the game. Only with `button_pictures`.
+    Picture Output button_hints: bool = false, true;
     /// Uses the whole screen.
     Picture Personal fullscreen: bool = false, false;
     /// Waits for the screen before showing a picture.
@@ -321,8 +326,8 @@ mod tests {
 
     #[test]
     fn the_presets_agree_on_what_is_personal() {
-        // Both presets hold the first to the original's 60 Hz. The others are there for the player to turn on.
-        const AGREED: [&str; 3] = ["step_length", "figure_shadows", "loading_picture_seconds"];
+        // Both presets hold the first to the original's 60 Hz. The other is there for the player to turn on.
+        const AGREED: [&str; 2] = ["step_length", "loading_picture_seconds"];
         for e in TABLE {
             let same = e.value(Preset::Original) == e.value(Preset::Modern);
             assert_eq!(same, e.effect == Effect::Personal || AGREED.contains(&e.name), "{}", e.name);

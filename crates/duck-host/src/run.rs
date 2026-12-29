@@ -1,5 +1,6 @@
 //! The program's loop: input in, steps, picture and sound out.
 
+use crate::adapts::{Adapts, Shown};
 use crate::ahead::Ahead;
 use crate::screen;
 use crate::clock::Clock;
@@ -429,6 +430,7 @@ pub fn run(
     crate::tell!("waits for the screen: {}", if settings.wait_for_screen { "yes" } else { "no" });
     let mut broken = None;
     let mut blind = Blind::default();
+    let mut adapts = Adapts::default();
     'playing: while most_pictures.is_none_or(|most| done.pictures < most) {
         let started = Instant::now();
         let events = window.poll();
@@ -577,6 +579,7 @@ pub fn run(
                 let loading = Instant::now();
                 take_over(assets, &presenter.gpu, presenter.size(), &mut renderer, &mut voices)?;
                 prompts.new_level(assets);
+                adapts.new_level();
                 done.loading.push(loading.elapsed().as_secs_f32() * 1000.0);
                 shown = None;
                 // Loading is no time the game has to make up for.
@@ -672,6 +675,23 @@ pub fn run(
             let ms = |from: Instant, to: Instant| (to - from).as_secs_f32() * 1000.0;
             let apart = ms(before, now);
             done.apart.note(apart);
+            if settings.smaller_when_slow && settings.drawn_resolution() == Resolution::Window {
+                // No more than the screen shows, if the game waits for it.
+                let screen = Some(window.refresh_rate()).filter(|rate| settings.wait_for_screen && *rate > 0.0);
+                let wanted = clock.pictures_per_second().into_iter().chain(screen).reduce(f32::min);
+                let shown = Shown { seconds: apart / 1000.0, prepared: (drawn - started).as_secs_f32(), most: wanted, is_played: game.is_in_hand() && !game.is_loading() && !window.is_minimized() };
+                if adapts.note(shown) {
+                    let (at, rate, part) = ((now - begin).as_secs_f64(), adapts.rate(), adapts.size() * 100.0);
+                    crate::tell!("{at:.2} s, step {}: weak graphics: {rate:.1} pictures a second; from now on pictures are drawn at {part:.0} % of the window's height", done.steps);
+                }
+                if let Some(after) = adapts.came_of_it() {
+                    let (at, longest) = ((now - begin).as_secs_f64(), after.longest * 1000.0);
+                    crate::tell!("{at:.2} s, step {}: weak graphics: since then {:.1} pictures a second, the longest took {longest:.1} ms", done.steps, after.rate());
+                }
+            } else {
+                adapts = Adapts::default();
+            }
+            renderer.part = adapts.size();
             if apart > usual + 500.0 / 60.0 {
                 done.late.push(Late {
                     at: (now - begin).as_secs_f64(),

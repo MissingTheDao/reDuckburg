@@ -200,7 +200,7 @@ fn the_page_is_steered_like_the_games_own() {
         (0..150).for_each(|_| hand.step(Some(To::Left)));
         hand.is_at("SPEECH ( 0% )", "LANGUAGE");
         hand.press(To::Up);
-        for _ in 0..8 {
+        for _ in 0..9 {
             hand.press(To::Down);
         }
         hand.is_at("MENU ON THE PLATES ( ON )", "LANGUAGE");
@@ -208,10 +208,10 @@ fn the_page_is_steered_like_the_games_own() {
         hand.is_at("MENU ON THE PLATES ( OFF )", "LANGUAGE");
         assert!(!hand.settings.pause_on_plates);
         hand.press(To::Up);
-        hand.is_at("SHADOWS ( OFF )", "LANGUAGE");
-        hand.press(To::Take);
         hand.is_at("SHADOWS ( ON )", "LANGUAGE");
-        assert!(hand.settings.figure_shadows);
+        hand.press(To::Take);
+        hand.is_at("SHADOWS ( OFF )", "LANGUAGE");
+        assert!(!hand.settings.figure_shadows);
         hand.press(To::Up);
         hand.is_at("LOADING PICTURES ( OFF )", "LANGUAGE");
         hand.press(To::Take);

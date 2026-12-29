@@ -42,6 +42,10 @@ struct Loaded {
 pub struct GameRenderer {
     /// The recording and presenting half; a window's presenter needs it.
     pub inner: Renderer,
+    /// How much of its height and width a picture has before it is shown at its full size: 1, or less on weak graphics.
+    pub part: f32,
+    /// How the depth is emptied before the display: see [`empties_in_a_pass`].
+    pub empties_in_a_pass: bool,
     /// For what is solid and for what has holes.
     plain: [ProgramId; 2],
     /// The same for what shadows of figures can fall on, and what draws the small pictures for it.
@@ -76,6 +80,20 @@ fn no_wider((w, h): (u32, u32), widest: Option<f32>) -> (u32, u32) {
     (w.min(most), h)
 }
 
+/// Before the display is drawn over the scene, the depth has to be emptied there. Written over by a triangle, AMD's cards kept old depth in some blocks of 8 x 8
+/// pixels now and then, and the display had holes; it is their quick look at the depth of a whole block (with Mesa's `nohiz` there are none). Emptied in a pass
+/// of its own it is always right. But graphics that share the memory of the computer write out the whole picture for that and read it back.
+fn empties_in_a_pass(card: &wgpu::AdapterInfo) -> bool {
+    const AMD: u32 = 0x1002;
+    card.vendor == AMD || card.device_type != wgpu::DeviceType::IntegratedGpu
+}
+
+/// Never fewer lines than the original had, unless it has fewer already.
+fn smaller((w, h): (u32, u32), part: f32) -> (u32, u32) {
+    let lines = ((h as f32 * part).round() as u32).max(480).min(h);
+    (((f64::from(w) * f64::from(lines) / f64::from(h)).round() as u32).max(1), lines)
+}
+
 impl GameRenderer {
     pub fn new(gpu: &Gpu, output: wgpu::TextureFormat, settings: &Settings) -> Result<Self, String> {
         let mut inner = Renderer::new(gpu, output, SceneSettings::default());
@@ -99,7 +117,7 @@ impl GameRenderer {
         let plain = both("game", &[include_str!("no_shadows.wgsl")], LOOK_BYTES + NO_FIGURES_BYTES, 1)?;
         let shaded = both("game, with shadows", &[&looks, include_str!("figure_shadows.wgsl")], LOOK_BYTES + FIGURES_BYTES, 2)?;
         let small = program("figures from their light", include_str!("small_picture.wgsl"), &corner[..2], 16, 1)?;
-        Ok(Self { inner, plain, shaded, small, small_pictures: None, output, textures: HashMap::new(), settings: settings.clone() })
+        Ok(Self { inner, part: 1.0, empties_in_a_pass: empties_in_a_pass(&gpu.info), plain, shaded, small, small_pictures: None, output, textures: HashMap::new(), settings: settings.clone() })
     }
 
     pub fn change_settings(&mut self, settings: &Settings) {
@@ -150,8 +168,10 @@ impl GameRenderer {
         let nowhere = [0u8; 3 * CORNER_BYTES];
         self.start_scene(gpu, picture_size(window, &self.settings));
         self.inner.clear(Some([0.0, 0.0, 0.0, 1.0]), Some(0.0), None);
-        self.clear_view(gpu, None);
-        self.clear_view(gpu, Some([0; 4]));
+        self.cover(gpu, [0; 4], &pipeline(&State { depth_write: false, ..CLEARS }), 0);
+        if !self.empties_in_a_pass {
+            self.write_empty_depth(gpu);
+        }
         for state in State::all().chain(self.filling()) {
             self.inner.draw_with_program(
                 gpu,
@@ -244,7 +264,7 @@ impl GameRenderer {
     /// # Panics
     /// If a material names a texture that was not loaded.
     pub fn draw(&mut self, gpu: &Gpu, list: &DrawList, window: (u32, u32)) -> usize {
-        let size = no_wider(picture_size(window, &self.settings), list.widest);
+        let size = smaller(no_wider(picture_size(window, &self.settings), list.widest), self.part);
         self.draw_sized(gpu, list, size, size.0 as f32 / size.1 as f32)
     }
 
@@ -279,10 +299,18 @@ impl GameRenderer {
         for (number, view) in frame.views.iter().enumerate() {
             let whole = scissor(view.rect, size);
             if number > 0 || first.is_none() {
-                let counts = if view.clear.is_some() { Some(view.rect) } else { frame.depth_counts_in(view) };
-                if let Some(counts) = counts {
-                    self.inner.set_scissor(Some(within(scissor(counts, size), whole)));
-                    self.clear_view(gpu, view.clear);
+                // What was drawn before is done with its depth.
+                if let Some(counts) = view.clear.map(|_| view.rect).or_else(|| frame.depth_counts_in(view)) {
+                    if self.empties_in_a_pass {
+                        self.inner.clear(None, Some(0.0), None);
+                    } else {
+                        self.inner.set_scissor(Some(within(scissor(counts, size), whole)));
+                        self.write_empty_depth(gpu);
+                    }
+                }
+                if let Some(color) = view.clear {
+                    self.inner.set_scissor(Some(whole));
+                    self.cover(gpu, color, &pipeline(&State { depth_write: false, ..CLEARS }), 0);
                 }
             }
             self.inner.set_scissor(Some(whole));
@@ -309,7 +337,7 @@ impl GameRenderer {
                         range: None,
                         base_vertex: 0,
                         pipeline: &pipeline(&batch.state),
-                        stencil_reference: if matches!(batch.state.place, Place::Marks | Place::MarksBeside) { MARK } else { 0 },
+                        stencil_reference: if batch.state.place == Place::Marks { MARK } else { 0 },
                         blend_constant: [0.0; 4],
                         textures,
                         bones: None,
@@ -343,10 +371,10 @@ impl GameRenderer {
         let buffer = self.inner.create_vertex_buffer(gpu, &bytes);
         let pipeline = PipelineState { depth: DepthState { compare: CompareFunction::Less, write: true }, cull: None, ..Default::default() };
         for part in &shadows.parts {
-            let place = figure_shadows::place_of(part.picture);
-            let [x, y, w, h] = place.map(|v| v as f32);
-            self.inner.set_viewport(Some([x, y, w, h, 0.0, 1.0]));
-            self.inner.set_scissor(Some(place));
+            let [x, y, size] = figure_shadows::place_of(part.picture);
+            let [left, top, side] = [x, y, size].map(|v| v as f32);
+            self.inner.set_viewport(Some([left, top, side, side, 0.0, 1.0]));
+            self.inner.set_scissor(Some([x, y, size, size]));
             let holes = part.texture.and_then(|(id, wrap)| Some((self.textures.get(&id)?.id, sampler(wrap, self.settings.texture_filter))));
             let limit: Vec<u8> = [if holes.is_some() { HALF } else { 0.0 }, 0.0, 0.0, 0.0].into_iter().flat_map(f32::to_le_bytes).collect();
             self.inner.draw_with_program(
@@ -372,11 +400,11 @@ impl GameRenderer {
         self.inner.set_target(Target::Scene);
     }
 
-    /// Depth always, colour if asked, only inside the view (the scissor is set).
-    fn clear_view(&mut self, gpu: &Gpu, color: Option<[u8; 4]>) {
+    /// Only inside the scissor.
+    fn write_empty_depth(&mut self, gpu: &Gpu) {
         let mut state = pipeline(&CLEARS);
-        state.color_mask.rgb = color.is_some();
-        self.cover(gpu, color.unwrap_or_default(), &state, 0);
+        state.color_mask.rgb = false;
+        self.cover(gpu, [0; 4], &state, 0);
     }
 
     /// Marks the middle of the picture, which takes a part of its width.
@@ -425,9 +453,11 @@ fn figures(shadows: &Shadows, choice: u32) -> Vec<u8> {
     for (i, figure) in chosen {
         numbers[0] += 1.0;
         numbers.extend(figure);
-        // Which of the small pictures.
-        let at = numbers.len() - 4;
-        numbers[at] = 2.0 * i as f32;
+        // Where its two small pictures lie.
+        let [[x, y, size], [ground_x, ground_y, _]] = [0, 1].map(|k| figure_shadows::place_of(2 * i as u32 + k).map(|v| v as f32));
+        let first = numbers.len() - figure_shadows::NUMBERS;
+        numbers[first + 20..].copy_from_slice(&[x, y, size, 0.0]);
+        numbers[first + 23] = ground_x + ground_y * figure_shadows::TEXTURE as f32;
     }
     numbers.resize(FIGURES_BYTES as usize / 4, 0.0);
     numbers.into_iter().flat_map(f32::to_le_bytes).collect()
@@ -512,8 +542,6 @@ fn pipeline(state: &State) -> PipelineState {
             Place::Marks => StencilState::both(StencilFace { pass: StencilOperation::Replace, ..StencilFace::KEEP }, 0, MARK),
             Place::Unmarked => StencilState::both(StencilFace { compare: CompareFunction::Equal, ..StencilFace::KEEP }, MARK, 0),
             Place::UnmarkedBeside => StencilState::both(StencilFace { compare: CompareFunction::Equal, ..StencilFace::KEEP }, MARK | MIDDLE, 0),
-            // What it is compared with has no bit of the middle.
-            Place::MarksBeside => StencilState::both(StencilFace { compare: CompareFunction::Equal, pass: StencilOperation::Replace, ..StencilFace::KEEP }, MIDDLE, MARK),
         },
         cull: match state.cull {
             Cull::None => None,
@@ -630,6 +658,12 @@ mod tests {
     use duck_settings::Preset;
 
     /// The shader for solid things does not know these words: with one of them set it would draw what is to be left out.
+    #[test]
+    fn a_smaller_picture_keeps_its_shape_and_the_lines_of_the_original() {
+        assert_eq!([1.0, 0.9, 0.7].map(|part| smaller((1920, 1080), part)), [(1920, 1080), (1728, 972), (1344, 756)]);
+        assert_eq!([smaller((800, 600), 0.7), smaller((640, 480), 0.7), smaller((320, 240), 0.7)], [(640, 480), (640, 480), (320, 240)]);
+    }
+
     #[test]
     fn nothing_solid_is_told_to_leave_pixels_out() {
         const CUTOUT_KEY_FRINGE_ROUND: [usize; 4] = [9, 10, 12, 13];

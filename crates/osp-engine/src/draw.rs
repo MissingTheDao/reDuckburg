@@ -202,15 +202,15 @@ pub enum Fills {
     Everywhere,
     /// Not in the middle of a wide picture, as wide as the original's.
     Beside,
-    /// Does not fill at all: it hides others and is hidden like everything of the game's own picture. But the middle stays without it, because the game
-    /// does not show it there yet.
-    OwnBeside,
+    /// Does not fill at all: it hides others and is hidden like everything of the game's own picture. But the game does not show it yet, so it is there in a
+    /// picture wider than the original's only. There it is whole: kept out of the middle, it would be cut off at the edge of that and vanish behind it.
+    OwnIfWide,
 }
 
 impl Fills {
     /// Stands among what the game shows, and not behind all of it.
     pub fn is_own(self) -> bool {
-        matches!(self, Self::No | Self::OwnBeside)
+        matches!(self, Self::No | Self::OwnIfWide)
     }
 }
 
@@ -254,6 +254,8 @@ pub struct FigureShadow {
     pub to_light: Vec3,
     /// How much light the shadow takes away: 1 is all.
     pub dark: f32,
+    /// Drawn finer than those of the others.
+    pub is_main: bool,
 }
 
 /// One camera's picture in one rectangle.
@@ -315,6 +317,8 @@ pub struct DrawList {
     pub fills: Fills,
     /// Another one: these are shown where a text names a button. `None`: texts are as the game has them.
     pub buttons: Option<Buttons>,
+    /// A wish of the host: where the player can talk to somebody or use something, the button for it stands above Donald.
+    pub button_hints: bool,
     /// What the game goes by when it leaves something out; `None`: everything is drawn. Set anew for each picture.
     pub sight: Option<Sight>,
     /// For checks: what of the level the items show. The renderer does not look at it.
