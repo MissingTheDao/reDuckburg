@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2 (not published yet)
+## 0.1.2
 
 - **Modern:** where you can talk to somebody or use something, such as a plate or a machine, Donald thinks of the button for it, in the bubble in which he dreams of Daisy. It can be turned off under OPTIONS, MORE, BUTTON HINTS.
 - **Modern:** better SHADOWS, and they are on now from the start. To turn them off: OPTIONS, MORE. If you have ever changed SHADOWS in an earlier version, your choice stays; otherwise they are on after the update. Donald's own shape falls straight down in place of the round shadow, so it shows where he comes down. So does the shape of the first boss, and his large shadow no longer sinks into the hill (with SHADOWS off, too). The others' shadows fall away from one steady light. All of them are sharp at the feet and lie whole on the plates.
