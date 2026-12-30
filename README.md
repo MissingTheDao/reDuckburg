@@ -93,6 +93,10 @@ What does not work yet is listed in [CHANGELOG.md](CHANGELOG.md).
 Something wrong? Please open an issue: <https://github.com/MissingTheDao/reDuckburg/issues>. The newest file in `logs` helps. If you can make it happen again, start with `--record <file>`: with that file we can play it
 again step by step. It also contains your saved games with their names, and the date and time, so decide first whether you want to share it.
 
+## Testers wanted
+
+We can only try this on a few computers. If you have an NVIDIA card, Windows 10, a Steam Deck or a controller we don't know, tell us how it runs: [open an issue](https://github.com/MissingTheDao/reDuckburg/issues) with your system, graphics card, controller and the newest log. "Everything works" helps us too. The log can contain folder names with your user name, so please have a look at it first.
+
 ## How it was made
 
 reDuckburg was written mostly by AI (Anthropic's Claude) under the direction of its maintainer, who sets the goals, plays the builds and decides what ships.
