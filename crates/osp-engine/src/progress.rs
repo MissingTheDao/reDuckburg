@@ -38,6 +38,8 @@ pub struct Passage {
     /// How the player held the stick when a script last looked. A level that begins finds it like that until one looks again: Donald
     /// starts to run a little differently after a level that was left with the stick pushed.
     pub held: Stick,
+    /// The same for what keys made of it, see [`crate::ai::Steering::smoothed`]: whoever still holds them goes on as before, not from rest.
+    pub smoothed: [f32; 2],
 }
 
 /// One value: the actor and which of its values.
@@ -134,6 +136,7 @@ impl World {
             volumes: [Slider::Effects, Slider::Music].map(|slider| self.sound.slider(slider)),
             stick: self.minds.steering.adjustment(),
             held: self.minds.stick,
+            smoothed: self.minds.steering.smoothed,
         }
     }
 
@@ -148,6 +151,7 @@ impl World {
         self.session.level = level.to_vec();
         self.minds.steering.adjust(passage.stick);
         self.minds.stick = passage.held;
+        self.minds.steering.smoothed = passage.smoothed;
         for (slider, volume) in [Slider::Effects, Slider::Music].into_iter().zip(passage.volumes) {
             self.with_sound(|sound, world| sound.set_slider(slider, volume, world));
         }

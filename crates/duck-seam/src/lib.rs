@@ -119,6 +119,8 @@ pub struct Assets {
     pub sounds: Vec<(SoundId, Sound)>,
     /// Which texture is which letter of the game's own alphabet: the space first, then as in ASCII. Empty without a level.
     pub letters: Vec<Option<TextureId>>,
+    /// Letters of all kinds, numbers and the clock: signs that are shown flat, and larger than their pictures are.
+    pub signs: Vec<TextureId>,
 }
 
 /// A decoded picture: red, green, blue, alpha per texel, top row first.

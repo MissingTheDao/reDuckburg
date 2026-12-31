@@ -72,6 +72,13 @@ impl Hand {
         hand
     }
 
+    /// From the options.
+    fn to_the_controls(&mut self) {
+        (0..2).for_each(|_| self.press(To::Down));
+        self.press(To::Take);
+        self.wait(150);
+    }
+
     fn in_the_menu(level: &str, language: u8, by_pad: bool, continues: Option<MenuLine>) -> Self {
         let recorder = Recorder::begin(vec![], &[("level", level.into())]).unwrap();
         let settings = Settings::new(Preset::Modern);
@@ -222,7 +229,7 @@ fn the_page_is_steered_like_the_games_own() {
         (0..150).for_each(|_| hand.step(Some(To::Left)));
         hand.is_at("SPEECH ( 0% )", "LANGUAGE");
         hand.press(To::Up);
-        for _ in 0..10 {
+        for _ in 0..9 {
             hand.press(To::Down);
         }
         hand.is_at("MENU ON THE PLATES ( ON )", "LANGUAGE");
@@ -255,6 +262,59 @@ fn the_page_is_steered_like_the_games_own() {
         hand.press(To::Back);
         hand.wait(150);
         assert_eq!((hand.ours().0.len(), hand.theirs().as_deref()), (0, Some("OPTIONS")));
+        hand.again(level, 0);
+    }
+}
+
+/// BUTTONS, KEYS and VIBRATION stand below the game's only line there, and that one still does what it did.
+#[test]
+#[ignore = "needs the disc"]
+fn what_is_about_the_controls_stands_under_them() {
+    for (level, by_pad) in [("Menu", false), ("Menu", true), ("trail", false), ("trail", true)] {
+        let mut hand = Hand::new(level, 0, by_pad);
+        hand.to_the_controls();
+        assert_eq!(hand.ours().0, ["CONTROL", "CALIBRATION PAD", "BUTTONS", "KEYS", "VIBRATION", "100%"]);
+        let places: Vec<f32> = hand.journey.level().unwrap().own_lines().iter().map(|l| l.line.place[1]).collect();
+        assert_eq!(places, [150.0, 350.0, 500.0, 650.0, 800.0, 800.0]);
+        hand.is_at("CALIBRATION PAD", "CALIBRATION PAD");
+        hand.press(To::Up);
+        hand.is_at("CALIBRATION PAD", "CALIBRATION PAD");
+        assert_eq!(hand.sounds, 0);
+        for (to, at, sounds) in [(To::Down, "BUTTONS", 1), (To::Down, "KEYS", 2), (To::Down, "VIBRATION ( 100% )", 3), (To::Down, "VIBRATION ( 100% )", 3), (To::Left, "VIBRATION ( 90% )", 3), (To::Take, "VIBRATION ( 100% )", 3), (To::Left, "VIBRATION ( 90% )", 3), (To::Up, "KEYS", 4), (To::Up, "BUTTONS", 5), (To::Left, "BUTTONS", 5)] {
+            hand.press(to);
+            hand.is_at(at, "CALIBRATION PAD");
+            assert_eq!(hand.sounds, sounds);
+        }
+        assert_eq!(hand.settings.vibration.of_100(), 90);
+        // Whoever holds the key for longer opens nothing on that page, and leaves only that page.
+        (0..120).for_each(|_| hand.step(Some(To::Take)));
+        hand.wait(40);
+        assert_eq!(hand.ours().0[0], "BUTTONS");
+        assert!(!hand.ours().0.iter().any(|l| l.contains("CONTROL") || l.contains('?')), "{:?}", hand.ours());
+        (0..120).for_each(|_| hand.step(Some(To::Back)));
+        hand.is_at("BUTTONS", "CALIBRATION PAD");
+        (0..2).for_each(|_| hand.press(To::Up));
+        hand.is_at("CALIBRATION PAD", "CALIBRATION PAD");
+        hand.press(To::Take);
+        hand.wait(100);
+        assert!(hand.ours().0.is_empty());
+        let world = hand.journey.level().unwrap().stage().world();
+        let turn = world.text(119).flatten();
+        assert!(world.effects.lines.iter().any(|l| l.opacity > 0 && l.text == turn), "the game asks to turn the pad");
+        hand.again(level, 0);
+
+        // From our line the game goes back as from its own.
+        let mut hand = Hand::new(level, 0, by_pad);
+        hand.to_the_controls();
+        hand.press(To::Down);
+        hand.press(To::Back);
+        hand.wait(150);
+        hand.is_at("CONTROL", "CONTROL");
+        // The original's layout of a pad has nothing to choose.
+        hand.settings.pad_layout = duck_settings::PadLayout::Original;
+        hand.press(To::Take);
+        hand.wait(150);
+        assert_eq!(hand.ours().0, ["CONTROL", "CALIBRATION PAD", "KEYS", "VIBRATION", "100%"]);
         hand.again(level, 0);
     }
 }
@@ -316,22 +376,31 @@ fn the_page_fits_in_every_language() {
                 }
             }
         };
-        let count = own_settings::rows(&hand.settings).len();
-        for i in 0..count {
+        // Three stand under the controls.
+        for _ in 3..own_settings::rows(&hand.settings).len() {
             fits(&hand);
-            // The last two lead to pages of their own.
-            if i + 2 >= count {
-                hand.press(To::Take);
-                assert!(hand.own_buttons.page().is_some(), "{language}: {:?}", hand.ours());
-                for _ in 0..hand.own_buttons.rows(&hand.layout, Family::PlayStation, |_| "L SHIFT".into()).len() {
-                    fits(&hand);
-                    hand.press(To::Down);
-                }
-                hand.press(To::Back);
-            }
             hand.press(To::Down);
         }
         println!("{language}: {more} {:?}", hand.ours().0);
+        hand.press(To::Back);
+        (0..2).for_each(|_| hand.press(To::Up));
+        hand.press(To::Take);
+        hand.wait(150);
+        println!("{language}: {:?}", hand.ours().0);
+        for page in [MenuRow::PadButtons, MenuRow::Keys] {
+            hand.press(To::Down);
+            fits(&hand);
+            hand.press(To::Take);
+            assert_eq!(hand.own_buttons.page(), Some(page), "{language}: {:?}", hand.ours());
+            for _ in 0..hand.own_buttons.rows(&hand.layout, Family::PlayStation, |_| "L SHIFT".into()).len() {
+                fits(&hand);
+                hand.press(To::Down);
+            }
+            hand.press(To::Back);
+        }
+        hand.press(To::Down);
+        fits(&hand);
+        assert!(hand.ours().1.is_some_and(|l| l.ends_with("( 100% )")), "{language}");
     }
 }
 
@@ -340,19 +409,16 @@ fn the_page_fits_in_every_language() {
 #[ignore = "needs the disc"]
 fn buttons_and_keys_are_chosen_by_pressing_them() {
     let mut hand = Hand::new("trail", 0, true);
-    (0..4).for_each(|_| hand.press(To::Down));
+    hand.to_the_controls();
+    hand.press(To::Down);
     hand.press(To::Take);
-    while !hand.ours().1.is_some_and(|l| l.starts_with("BUTTONS")) {
-        hand.press(To::Down);
-    }
-    hand.press(To::Take);
-    hand.is_at("JUMP ( A )", "LANGUAGE");
+    hand.is_at("JUMP ( A )", "CALIBRATION PAD");
     // Taken with A, and answered with Y.
     hand.press(To::Take);
-    hand.is_at("JUMP ( ? )", "LANGUAGE");
+    hand.is_at("JUMP ( ? )", "CALIBRATION PAD");
     hand.other_part = Some(Part::North);
     hand.wait(6);
-    hand.is_at("JUMP ( Y )", "LANGUAGE");
+    hand.is_at("JUMP ( Y )", "CALIBRATION PAD");
     hand.other_part = None;
     hand.wait(40);
     assert_eq!((hand.kept, hand.layout.pad.first(duck_host::controls::Control::Button(2))), (1, Some(Part::North)));
@@ -363,22 +429,22 @@ fn buttons_and_keys_are_chosen_by_pressing_them() {
     hand.wait(6);
     hand.other_part = None;
     hand.wait(40);
-    hand.is_at("HIT, TALK ( VIEW )", "LANGUAGE");
+    hand.is_at("HIT, TALK ( VIEW )", "CALIBRATION PAD");
     hand.press(To::Back);
-    hand.is_at("BUTTONS ( ... )", "LANGUAGE");
+    hand.is_at("BUTTONS", "CALIBRATION PAD");
     assert_eq!(hand.own_buttons.page(), None);
 
     // The keys, on the keyboard.
     hand.by_pad = false;
     hand.press(To::Down);
     hand.press(To::Take);
-    hand.is_at("UP ( K200 )", "LANGUAGE");
+    hand.is_at("UP ( K200 )", "CALIBRATION PAD");
     hand.press(To::Take);
     hand.other_key = Some(17);
     hand.wait(6);
     hand.other_key = None;
     hand.wait(40);
-    hand.is_at("UP ( K17 )", "LANGUAGE");
+    hand.is_at("UP ( K17 )", "CALIBRATION PAD");
     hand.press(To::Down);
     // The new key moves the cursor as the old one does.
     hand.other_key = Some(17);
@@ -386,15 +452,15 @@ fn buttons_and_keys_are_chosen_by_pressing_them() {
     assert!(hand.input == StepInput::default(), "the game hears nothing of our page");
     hand.other_key = None;
     hand.wait(40);
-    hand.is_at("UP ( K17 )", "LANGUAGE");
+    hand.is_at("UP ( K17 )", "CALIBRATION PAD");
     // As at first.
     (0..8).for_each(|_| hand.press(To::Down));
-    hand.is_at("AS AT FIRST ( ... )", "LANGUAGE");
+    hand.is_at("AS AT FIRST ( ... )", "CALIBRATION PAD");
     hand.press(To::Take);
     assert!(hand.layout.keys.is_usual() && !hand.layout.pad.is_usual());
     // Escape leaves this page, then the other one, then the game's.
     hand.press(To::Escape);
-    hand.is_at("KEYS ( ... )", "LANGUAGE");
+    hand.is_at("KEYS", "CALIBRATION PAD");
     assert!(own_settings::rows(&hand.settings).contains(&(MenuRow::Keys, MenuValue::Leads)) && hand.layout.key(key::JUMP) == key::JUMP);
     hand.again("trail", 0);
 }
@@ -406,7 +472,10 @@ fn a_longer_list_moves_with_the_cursor() {
     let mut hand = Hand::new("trail", 0, false);
     (0..4).for_each(|_| hand.press(To::Down));
     hand.press(To::Take);
-    let mut rows = own_settings::rows(&hand.settings).repeat(2);
+    let mut rows = own_settings::rows(&hand.settings);
+    // Those are on another page.
+    rows.retain(|r| r.1 != MenuValue::Leads && r.0 != MenuRow::Vibration);
+    rows = rows.repeat(2);
     rows.truncate(12);
     let mut input = StepInput::default();
     // One title, and two lines for each row: its name and what it is. Dots say that there is more above or below.

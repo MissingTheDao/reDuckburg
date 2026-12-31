@@ -11,6 +11,7 @@ pub mod ahead;
 pub mod buttons;
 pub mod clock;
 pub mod controls;
+pub mod cut_out;
 pub mod felt;
 pub mod glyph;
 pub mod hold;
@@ -25,7 +26,8 @@ pub mod record;
 pub mod run;
 pub mod screen;
 pub mod times;
-mod scan;
+pub mod title;
+pub mod scan;
 pub mod window;
 
 /// What a picture may show beyond the original's, as the settings want it. Everything that draws a picture of the game asks for it here, so that what is

@@ -151,7 +151,7 @@ impl Between {
                 match name.ok_or_else(|| StartError::File("the settings name none".into())).and_then(|n| sources.whole_picture(&n)) {
                     Ok(texture) => {
                         self.has_picture = true;
-                        stepped.assets = Some(Assets { textures: vec![(PICTURE, texture)], sounds: vec![], letters: vec![] });
+                        stepped.assets = Some(Assets { textures: vec![(PICTURE, texture)], sounds: vec![], letters: vec![], signs: vec![] });
                     }
                     Err(why) => stepped.notes.push(format!("no first picture: {why}")),
                 }
@@ -192,7 +192,7 @@ impl Between {
                 match self.find_picture(sources) {
                     Ok(texture) => {
                         self.has_picture = true;
-                        stepped.assets = Some(Assets { textures: vec![(PICTURE, texture)], sounds: vec![], letters: vec![] });
+                        stepped.assets = Some(Assets { textures: vec![(PICTURE, texture)], sounds: vec![], letters: vec![], signs: vec![] });
                     }
                     Err(why) => stepped.notes.push(format!("no picture for {}: {why}", self.level)),
                 }
@@ -421,7 +421,7 @@ impl Playing {
         const FULL: u8 = 127;
         let params = VoiceParams { pitch: Fixed::ONE, volume: FULL, place: Place::Flat { pan: MIDDLE }, range: None };
         let voice = VoiceCommand::Start { voice: VOICE, sound, params, priority: i32::MAX };
-        Ok((playing, Assets { textures: vec![(PICTURE, first)], sounds: sounds.samples, letters: vec![] }, voice))
+        Ok((playing, Assets { textures: vec![(PICTURE, first)], sounds: sounds.samples, letters: vec![], signs: vec![] }, voice))
     }
 
     /// The picture that belongs to the time so many seconds later, if it is a new one.

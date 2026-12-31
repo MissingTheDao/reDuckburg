@@ -11,7 +11,7 @@ use crate::prompts;
 use crate::screen_page;
 use crate::level_start::{LevelStart, StartError};
 use crate::stage::{Shot, Stage};
-use crate::textures::textures;
+use crate::textures::{signs, textures};
 use crate::sounds::LevelSounds;
 use crate::between::{cover, draw_backcloth, shade};
 use duck_seam::{Assets, Game, MenuWish, OwnMenu, ScreenWish, StepCause, StepInput, Stepped, Texture};
@@ -301,7 +301,7 @@ impl Visit {
         let effects = &start.world.effects;
         let letters = effects.alphabets.iter().take(LETTERS).map(|p| surfaces.texture_of(pictures[(*p)?.index()])).collect();
         let prompts = prompts::of_the_texts(&start.world);
-        let assets = Some(Assets { textures, sounds: sounds.samples, letters });
+        let assets = Some(Assets { textures, sounds: sounds.samples, letters, signs: signs(&surfaces) });
         let events = start.events.clone();
         let eye = Eye::of(&place);
         let cloud = surfaces.textures().position(|t| t.path.to_ascii_lowercase().ends_with("donald\\prop_cloud.tga")).map(|i| TextureId(i as u32));

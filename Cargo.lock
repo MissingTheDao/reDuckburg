@@ -236,6 +236,7 @@ dependencies = [
  "osp-image",
  "retro-pads",
  "retro-sdl",
+ "retro-trace",
  "retro-wgpu",
  "sdl3-sys",
 ]
@@ -887,7 +888,7 @@ dependencies = [
 
 [[package]]
 name = "reduckburg"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "duck-formats",
  "duck-game",
@@ -924,6 +925,10 @@ source = "git+https://github.com/MissingTheDao/retro-sdl?rev=de9d96bd7550d255789
 dependencies = [
  "sdl3-sys",
 ]
+
+[[package]]
+name = "retro-trace"
+version = "0.0.0"
 
 [[package]]
 name = "retro-wgpu"

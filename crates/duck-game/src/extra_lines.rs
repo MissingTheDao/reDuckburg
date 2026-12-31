@@ -20,6 +20,8 @@ enum Extra {
     Continue,
     /// Under the options: leads to our page.
     More,
+    /// Under the controls: a row of the settings that is about them.
+    Control(MenuRow),
 }
 
 /// Numbers of the texts of the main menu, from top to bottom. The menu of a level has other ones.
@@ -29,6 +31,13 @@ const MAIN: [i32; 5] = [96, 97, 108, 98, 101];
 const OPTIONS: [i32; 4] = [115, 116, 117, 114];
 /// Where the first and the last line of the options stand, with ours. The game has four in the same room.
 const OPTIONS_FROM_TO: [f32; 2] = [200.0, 800.0];
+
+/// The page with the controls: its title, and its only line, which is about the pad. That one stands in the middle, and with ours below it higher.
+const CONTROLS: [i32; 2] = [117, 118];
+/// Our rows there, from top to bottom.
+const CONTROL_ROWS: [MenuRow; 3] = [MenuRow::PadButtons, MenuRow::Keys, MenuRow::Vibration];
+/// Where all lines below the title stand.
+const CONTROLS_FROM_TO: [f32; 2] = [350.0, 800.0];
 
 /// The game's own sound for its cursor. Every level has it, but not the map: see [`crate::sounds::LevelSounds::add`].
 pub const CURSOR_SOUND: SoundId = SoundId(0x2d_0000);
@@ -168,12 +177,27 @@ impl Inner {
 struct Known {
     /// Empty: there is no page.
     rows: Vec<(MenuRow, MenuValue)>,
+    /// Those of [`CONTROL_ROWS`] that there are. They are not among the others.
+    controls: Vec<(MenuRow, MenuValue)>,
     continues: Option<MenuLine>,
 }
 
-/// A page of the game that has a line of ours.
+impl Known {
+    fn note(&mut self, menu: &OwnMenu) {
+        self.continues = menu.continues;
+        self.rows = menu.rows.map(<[_]>::to_vec).unwrap_or_default();
+        // While one of those pages is open, the rows are its own.
+        if menu.inner.is_none() {
+            self.controls = CONTROL_ROWS.iter().filter_map(|row| self.rows.iter().find(|r| r.0 == *row).copied()).collect();
+            self.rows.retain(|r| !CONTROL_ROWS.contains(&r.0));
+        }
+    }
+}
+
+/// A page of the game that has lines of ours.
 struct Page {
-    extra: Extra,
+    /// From top to bottom, and never empty. CONTINUE stands above those of the game, all others below.
+    ours: Vec<Extra>,
     /// Numbers of the lines of the game, from top to bottom.
     lines: Vec<usize>,
 }
@@ -184,22 +208,33 @@ impl Page {
             let text = world.text(*number)??;
             world.effects.lines.iter().position(|l| l.opacity > 0 && l.text == Some(text))
         };
-        let page = |extra: Extra, texts: &[i32]| Some(Self { extra, lines: texts.iter().map(shown).collect::<Option<_>>()? });
-        let main = menu.continues.and_then(|_| page(Extra::Continue, &MAIN));
-        main.or_else(|| if menu.rows.is_empty() { None } else { page(Extra::More, &OPTIONS) })
+        let page = |ours: Vec<Extra>, texts: &[i32]| {
+            let lines = texts.iter().map(shown).collect::<Option<_>>()?;
+            (!ours.is_empty()).then_some(Self { ours, lines })
+        };
+        let main = menu.continues.and_then(|_| page(vec![Extra::Continue], &MAIN));
+        let options = || if menu.rows.is_empty() { None } else { page(vec![Extra::More], &OPTIONS) };
+        main.or_else(options).or_else(|| page(menu.controls.iter().map(|r| Extra::Control(r.0)).collect(), &CONTROLS))
+    }
+
+    fn is_above(&self) -> bool {
+        self.ours[0] == Extra::Continue
     }
 
     /// The line of the game beside ours.
     fn beside(&self) -> usize {
-        match self.extra {
-            Extra::Continue => self.lines[0],
-            Extra::More => self.lines[self.lines.len() - 1],
-        }
+        self.lines[if self.is_above() { 0 } else { self.lines.len() - 1 }]
+    }
+
+    /// Our line below this one or above it. `None`: there is none.
+    fn next(&self, from: Extra, down: bool) -> Option<Extra> {
+        let at = self.ours.iter().position(|e| *e == from)?;
+        self.ours.get(if down { at + 1 } else { at.checked_sub(1)? }).copied()
     }
 
     /// The game's cursor stands beside our line, and ours can be reached.
     fn is_near(&self, world: &World, menu: &Known) -> bool {
-        let is_faint = self.extra == Extra::Continue && menu.continues == Some(MenuLine::Faint);
+        let is_faint = self.is_above() && menu.continues == Some(MenuLine::Faint);
         world.effects.lines[self.beside()].sways && !is_faint
     }
 }
@@ -207,28 +242,34 @@ impl Page {
 impl ExtraLines {
     /// Whether the cursor stands on our line from the beginning. The game's own is on its first line then.
     fn begins(&self, page: &Page, world: &World) -> bool {
-        let is_new = self.is_new || self.open != Some(page.extra);
-        let wants = page.extra == Extra::Continue && self.menu.continues == Some(MenuLine::Ready { begins: true });
+        let is_new = self.is_new || self.open != Some(page.ours[0]);
+        let wants = page.is_above() && self.menu.continues == Some(MenuLine::Ready { begins: true });
         is_new && wants && self.at == At::Game && page.is_near(world, &self.menu)
     }
 
     /// Before a step, with what the player does in it. What is for us is taken out.
     pub fn hear(&mut self, world: &World, input: &mut StepInput, menu: &OwnMenu) -> Heard {
-        self.menu = Known { rows: menu.rows.map(<[_]>::to_vec).unwrap_or_default(), continues: menu.continues };
+        self.menu.note(menu);
         let (all, now) = (*input, Buttons::of(input));
         let new = now.since(std::mem::replace(&mut self.before, now));
         let page = Page::find(world, &self.menu);
         let was = self.at;
         if let Some(page) = &page {
             if self.begins(page, world) {
-                self.at = At::Line(page.extra);
+                self.at = At::Line(page.ours[0]);
             }
             // The game may take a moment until its cursor is there.
             let has_cursor = page.lines.iter().any(|l| world.effects.lines[*l].sways);
-            self.is_new = (self.is_new || self.open != Some(page.extra)) && !has_cursor;
+            self.is_new = (self.is_new || self.open != Some(page.ours[0])) && !has_cursor;
         }
-        self.open = page.as_ref().map(|p| p.extra);
+        self.open = page.as_ref().map(|p| p.ours[0]);
         let count = self.menu.rows.len();
+        match (self.at, self.inner.page, menu.inner) {
+            // What was taken has opened, and it closes again.
+            (At::Line(Extra::Control(_)), _, Some(_)) => self.at = At::Page { row: 0, top: 0 },
+            (At::Page { .. }, Some(row), None) if CONTROL_ROWS.contains(&row) => (self.at, self.inner.page) = (At::Line(Extra::Control(row)), None),
+            _ => {}
+        }
         if let At::Page { row, top } = self.at {
             let (row, top) = self.inner.follow(menu.inner, (row, top), count);
             self.at = At::Page { row, top };
@@ -236,20 +277,22 @@ impl ExtraLines {
         let mut heard = Heard::default();
         match (self.at, page) {
             (At::Game, Some(page)) if page.is_near(world, &self.menu) => {
-                let leads_there = match page.extra {
-                    Extra::Continue => new.up,
-                    Extra::More => new.down,
-                };
+                let leads_there = if page.is_above() { new.up } else { new.down };
                 if leads_there {
-                    (self.at, heard.moved) = (At::Line(page.extra), true);
+                    (self.at, heard.moved) = (At::Line(page.ours[0]), true);
                 }
             }
             (At::Game, _) => {}
             // Something else has closed the menu.
             (_, None) => self.at = At::Game,
-            (At::Line(extra), Some(_)) => match extra {
+            (At::Line(extra), Some(page)) => match extra {
                 Extra::Continue if new.down => (self.at, heard.moved) = (At::Game, true),
-                Extra::More if new.up => (self.at, heard.moved) = (At::Game, true),
+                Extra::More | Extra::Control(_) if new.up => (self.at, heard.moved) = (page.next(extra, false).map_or(At::Game, At::Line), true),
+                Extra::More | Extra::Control(_) if new.down => {
+                    if let Some(next) = page.next(extra, true) {
+                        (self.at, heard.moved) = (At::Line(next), true);
+                    }
+                }
                 Extra::Continue if new.takes => heard.wish = Some(MenuWish::Continue),
                 Extra::More if new.takes => self.at = At::Page { row: 0, top: 0 },
                 _ if new.back || new.escape => {
@@ -257,6 +300,9 @@ impl ExtraLines {
                     self.at = At::Game;
                     return heard;
                 }
+                // Behind some of them is a page. It opens as soon as the host shows its rows.
+                Extra::Control(row) if self.menu.controls.contains(&(row, MenuValue::Leads)) => heard.wish = new.takes.then_some(MenuWish::Change { row, more: true }),
+                Extra::Control(row) => heard.wish = self.repeat.change(now, new, false).map(|more| MenuWish::Change { row, more }),
                 _ => {}
             },
             (At::Page { .. }, Some(_)) if (new.back || new.escape) && menu.inner.is_some() => heard.wish = Some(MenuWish::Outer),
@@ -290,25 +336,32 @@ impl ExtraLines {
         let words = words::of(world.session.language);
         let gone = page.lines.iter().map(|i| (*i, Exchanged { text: vec![], part: 1.0, letters_before: 0 })).collect();
         let of_the_game: Vec<&Line> = page.lines.iter().map(|i| &world.effects.lines[*i]).collect();
-        if let (At::Page { row, top }, Extra::More) = (self.at, page.extra) {
+        if let (At::Page { row, top }, false) = (self.at, page.is_above()) {
             return Some((gone, own_page(words, self.inner.page.map_or(words.more, |page| words.row(page)), &self.menu.rows, row, top, of_the_game[0])));
         }
         // The page may have opened in the last step.
-        let is_ours = self.at == At::Line(page.extra) || self.begins(&page, world);
+        let ours_at = if self.begins(&page, world) { Some(page.ours[0]) } else { page.ours.iter().copied().find(|e| self.at == At::Line(*e)) };
         let mut all: Vec<OwnLine> = of_the_game
             .iter()
             .map(|line| {
                 let text = world.effects.texts[line.text.expect("the page has one").index()].0.clone();
-                let line = if is_ours { Line { sways: false, color: Color::Blue, ..**line } } else { **line };
+                let line = if ours_at.is_some() { Line { sways: false, color: Color::Blue, ..**line } } else { **line };
                 OwnLine { line, text, places: vec![] }
             })
             .collect();
-        let (sways, color) = if is_ours { (true, Color::Yellow) } else { (false, Color::Blue) };
-        let ours = |word: &str| OwnLine { line: Line { sways, color, ..*of_the_game[0] }, text: centered(word), places: vec![] };
-        match page.extra {
+        let ours = |extra: Extra| {
+            let word = match extra {
+                Extra::Continue => words.go_on,
+                Extra::More => words.more,
+                Extra::Control(row) => words.row(row),
+            };
+            let (sways, color) = if ours_at == Some(extra) { (true, Color::Yellow) } else { (false, Color::Blue) };
+            OwnLine { line: Line { sways, color, ..*of_the_game[0] }, text: centered(word), places: vec![] }
+        };
+        match page.ours[0] {
             Extra::Continue => {
                 let [_, y] = of_the_game[0].place;
-                let mut line = ours(words.go_on);
+                let mut line = ours(Extra::Continue);
                 // As far above the first as that is above the second.
                 line.line.place[1] = y - (of_the_game[1].place[1] - y);
                 if self.menu.continues == Some(MenuLine::Faint) {
@@ -317,10 +370,24 @@ impl ExtraLines {
                 all.insert(0, line);
             }
             Extra::More => {
-                all.push(ours(words.more));
+                all.push(ours(Extra::More));
                 let [from, to] = OPTIONS_FROM_TO;
                 let step = (to - from) / (all.len() - 1) as f32;
                 all.iter_mut().enumerate().for_each(|(i, l)| l.line.place[1] = from + step * i as f32);
+            }
+            Extra::Control(_) => {
+                let [from, to] = CONTROLS_FROM_TO;
+                let step = ((to - from) / page.ours.len() as f32).min(200.0);
+                all[1].line.place[1] = from;
+                for (i, (row, now)) in self.menu.controls.iter().enumerate() {
+                    let mut line = ours(Extra::Control(*row));
+                    line.line.place[1] = from + step * (i + 1) as f32;
+                    if *now == MenuValue::Leads {
+                        all.push(line);
+                    } else {
+                        all.extend(with_value(line.line, words.row(*row), &value(words, *row, *now)));
+                    }
+                }
             }
         }
         Some((gone, all))
@@ -366,6 +433,15 @@ fn value(words: &words::Words, row: MenuRow, value: MenuValue) -> String {
 /// How wide a text is, in letters. A space is narrower.
 fn width(text: &str) -> f32 {
     text.chars().map(|c| if c == ' ' { 0.6 } else { 1.0 }).sum()
+}
+
+/// A line in the middle with something that can be changed. The word stays where it is, whatever the value is and whether the brackets are there.
+fn with_value(line: Line, word: &str, now: &str) -> [OwnLine; 2] {
+    let letter = line.letter_width();
+    let left = line.place[0] - width(&format!("{word} ( 100% )")) * letter * 0.5;
+    let (now, before) = if line.sways { (format!("( {now} )"), 0.0) } else { (now.into(), width("( ")) };
+    let at = |x: f32, text: &str| OwnLine { line: Line { place: [x, line.place[1]], ..line }, text: bytes(text), places: vec![] };
+    [at(left, word), at(left + (width(&format!("{word} ")) + before) * letter, &now)]
 }
 
 /// `like`: a line of the game, for how clear it is and how large its letters are.

@@ -344,7 +344,7 @@ impl LevelStart {
     pub fn first_passage(&self) -> Passage {
         let random = self.world.random.clone();
         // The original's random sounds begin with whatever the menus left behind.
-        Passage { to: None, session: Session::default(), random, dice: Dice(1), volumes: [u8::MAX; 2], stick: Default::default(), held: Default::default() }
+        Passage { to: None, session: Session::default(), random, dice: Dice(1), volumes: [u8::MAX; 2], stick: Default::default(), held: Default::default(), smoothed: [0.0; 2] }
     }
 
     /// The first place of the camera that feeds the main view. Scripts often change its angle in the first step.

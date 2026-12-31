@@ -16,16 +16,16 @@ the disc can go back on the shelf. Nothing is downloaded.
 
 - **Two looks.** **Original** is the game as it was: 640x480, 4:3, with its quirks. **Modern** is the game with the improvements below, each of them a setting of its own.
 - **A wide, sharp picture** in the size of your window, with as many frames per second as your screen can show. The game itself still runs at 60 steps per second.
-- **Cleaner looks:** smooth edges, and leaves without dark rims. Donald and the other figures throw shadows in their own shapes; SHADOWS under OPTIONS, MORE turns them off.
+- **Cleaner looks:** smooth edges, leaves without dark rims, and a sharp title, drawn anew from the picture on your disc. Donald and the other figures throw shadows in their own shapes; SHADOWS under OPTIONS, MORE turns them off.
 - **Jumps that count:** a jump pressed a moment before Donald lands is no longer lost.
-- **Controllers:** plug one in while you play. The left stick runs, the right one turns the camera to the side, and the texts show the buttons of what you hold. If the controller is disconnected in a level, the menu opens. It vibrates when a blow of yours lands, when you are hit, when something throws you up, and in the chases as the pursuer comes nearer. How strongly, or not at all: OPTIONS, MORE, VIBRATION.
+- **Controllers:** plug one in while you play. The left stick runs, the right one turns the camera to the side, and the texts show the buttons of what you hold. If the controller is disconnected in a level, the menu opens. It vibrates when a blow of yours lands, when you are hit, when something throws you up, and in the chases as the pursuer comes nearer. How strongly, or not at all: OPTIONS, CONTROL, VIBRATION.
 - **Your own buttons:** choose what each button and key does by pressing it. The pictures in the texts follow.
 - **No lost games:** Modern saves by itself when you come back to the map with something new, and CONTINUE goes on with your newest game. Games that you saved yourself are never replaced.
 - **Voices you can hear:** music and effects get quieter while somebody speaks, and quiet lines are raised.
 
 Original and Modern both have the five languages that the game itself offers, in text and speech: English, French, German, Italian and Spanish.
 
-In Modern, you change many settings in the game under OPTIONS: size, full screen and widescreen on the VIDEO page, others under MORE. The rest are in `settings.txt`.
+In Modern, you change many settings in the game under OPTIONS: size, full screen and widescreen on the VIDEO page, buttons, keys and the vibration on the CONTROL page, others under MORE. The rest are in `settings.txt`.
 
 ## What you need
 
@@ -71,7 +71,7 @@ changed yourself still count. `--help` lists the rest.
 | right stick | turn the camera to the side | - |
 | Start | menu | - |
 
-In Modern you can choose other buttons and keys under OPTIONS, MORE, BUTTONS or KEYS: take a line, then press what it shall be. If that did something else before, the two change places. Return, Escape and Backspace always stay what they are.
+In Modern you can choose other buttons and keys under OPTIONS, CONTROL, BUTTONS or KEYS: take a line, then press what it shall be. If that did something else before, the two change places. Return, Escape and Backspace always stay what they are.
 
 Where the game leads the camera itself, turning it does nothing.
 

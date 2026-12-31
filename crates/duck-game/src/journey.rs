@@ -85,7 +85,7 @@ pub struct Journey {
 pub fn first_passage(seed: u32) -> Passage {
     let (random, dice) = Random::from_seed(seed);
     // As loud as it gets; the mixer cuts it.
-    Passage { to: None, session: Session::default(), random, dice, volumes: [u8::MAX; 2], stick: Default::default(), held: Default::default() }
+    Passage { to: None, session: Session::default(), random, dice, volumes: [u8::MAX; 2], stick: Default::default(), held: Default::default(), smoothed: [0.0; 2] }
 }
 
 impl Journey {

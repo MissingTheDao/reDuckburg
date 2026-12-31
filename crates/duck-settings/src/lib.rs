@@ -138,6 +138,10 @@ settings! {
     Picture Output shifted_pixels: bool = true, false;
     /// Menus, letters and symbols with hard pixel edges at any size.
     Picture Output sharp_menus: bool = false, true;
+    /// The title behind the main menu is drawn anew from the disc's picture, with sharp edges in the size of the window. The game stretches a picture of 640x480.
+    Picture Output redrawn_title: bool = false, true;
+    /// Letters, numbers and the clock of the races have clean edges at any size. Their pictures have 64 pixels, and the game shows them larger.
+    Picture Output clean_signs: bool = false, true;
     /// Donald and the other figures throw shadows in their own shapes: Donald's falls straight down in place of the game's round spot, the others' away from
     /// the main light of the room. Nothing else costs weak graphics as much.
     Picture Output figure_shadows: bool = false, true;

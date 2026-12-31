@@ -14,6 +14,7 @@ duck-seam = { path = "../duck-seam" }
 duck-settings = { path = "../duck-settings" }
 osp-engine = { path = "../osp-engine" }
 retro-pads = { path = "../retro-pads" }
+retro-trace = { path = "../retro-trace" }
 retro-sdl = { git = "https://github.com/MissingTheDao/retro-sdl", rev = "de9d96bd7550d255789e1aa3383f4e5817d2ec94" }
 retro-wgpu = { git = "https://github.com/MissingTheDao/retro-wgpu", rev = "5dedfba7558ba54beb3ef81f76586ca836c925ae" }
 sdl3-sys = "=0.7.3"

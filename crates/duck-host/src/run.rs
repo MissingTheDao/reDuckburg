@@ -1,5 +1,6 @@
 //! The program's loop: input in, steps, picture and sound out.
 
+use crate::cut_out::Signs;
 use crate::adapts::{Adapts, Shown};
 use crate::ahead::Ahead;
 use crate::screen;
@@ -15,6 +16,7 @@ use crate::prompts::Prompts;
 use crate::patient::Patient;
 use crate::record::Recorder;
 use crate::scan::key_name;
+use crate::title::Titles;
 use crate::times::Times;
 use crate::window::Window;
 use duck_audio::retro_audio::backend::{AudioOutput, NullOutput, Sdl3Output};
@@ -352,11 +354,18 @@ fn take_over(
     gpu: &Gpu,
     window: (u32, u32),
     renderer: &mut GameRenderer,
+    titles: &mut Titles,
+    signs: &mut Signs,
     voices: &mut Voices,
 ) -> Result<(), String> {
     renderer.unload_all();
+    titles.forget();
     voices.unload_all();
-    assets.textures.iter().try_for_each(|(id, texture)| renderer.load(gpu, *id, texture))?;
+    signs.prepare(assets);
+    for (id, texture) in &assets.textures {
+        let title = titles.instead_of(*id, texture, window.1);
+        renderer.load(gpu, *id, title.as_ref().or(signs.instead_of(*id)).unwrap_or(texture))?;
+    }
     assets.sounds.iter().try_for_each(|(id, sound)| voices.load(*id, sound))?;
     renderer.prepare(gpu, window);
     Ok(())
@@ -430,6 +439,8 @@ pub fn run(
     let mut hold = Hold::default();
     let mut dim = Dim::default();
     let mut prompts = Prompts::new(settings);
+    let mut titles = Titles::new(settings);
+    let mut signs = Signs::new(settings);
     let mut done = Summary { screen_hz: window.refresh_rate(), ..Summary::default() };
     let mut shown: Option<Instant> = None;
     let mut is_halted = false;
@@ -472,6 +483,9 @@ pub fn run(
             let (w, h) = window.size();
             crate::tell!("the window now has {w} x {h} pixels");
             say_size(settings, window.screen_size(), (w, h));
+            if let Some((id, title)) = titles.fit(h) {
+                renderer.load(&presenter.gpu, id, &title)?;
+            }
         }
 
         if let Some(has_focus) = events.focus.filter(|_| !runs_on) {
@@ -616,7 +630,7 @@ pub fn run(
             done.game_ms += u64::from(step.milliseconds);
             if let Some(assets) = &stepped.assets {
                 let loading = Instant::now();
-                take_over(assets, &presenter.gpu, presenter.size(), &mut renderer, &mut voices)?;
+                take_over(assets, &presenter.gpu, presenter.size(), &mut renderer, &mut titles, &mut signs, &mut voices)?;
                 prompts.new_level(assets);
                 adapts.new_level();
                 done.loading.push(loading.elapsed().as_secs_f32() * 1000.0);
@@ -625,7 +639,8 @@ pub fn run(
                 clock.resume();
             }
             for (id, texture) in &stepped.pictures {
-                renderer.load(&presenter.gpu, *id, texture)?;
+                let title = titles.instead_of(*id, texture, presenter.size().1);
+                renderer.load(&presenter.gpu, *id, title.as_ref().unwrap_or(texture))?;
             }
             for (id, sound) in &stepped.sounds {
                 voices.load(*id, sound)?;

@@ -83,6 +83,7 @@ fn what_was_reached_goes_from_level_to_level() {
         volumes: [70, 30],
         stick: STICK,
         held: Stick::default(),
+        smoothed: [0.0; 2],
     };
     let (mut world, origin) = begin(&names[0], numbers);
     let before = world.progress();

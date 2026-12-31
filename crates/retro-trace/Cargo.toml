@@ -1,0 +1,6 @@
+[package]
+name = "retro-trace"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Draws a flat picture anew at any size: finds its colours' outlines between the pixels, as few lines and curves with sharp corners. Knows no game and no picture."

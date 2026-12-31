@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Modern:** BUTTONS, KEYS and VIBRATION stand under OPTIONS, CONTROL now, below the game's own line for the pad. They were under MORE. In the menu on the plates of a world, which has no such page, they stay where they were.
+- **Modern:** the title of the game, in every language, has sharp edges at any size. The program draws it anew from the picture on your disc; only the small Disney word above it and the lines below stay as they are there.
+- **Modern:** letters and numbers have clean edges at any size, in the menus and on the display as in the countdown and on the clock of the races. Their shapes are the disc's.
+- Repaired: if you leave a level with keys held down and still hold them as the next one begins, Donald goes on as before, as in the original. He began from rest.
+
 ## 0.2.0
 
 - **Modern:** the controller vibrates: when Donald is hit, loses a try or steams with rage; when a blow of his lands, on anybody and each time, when something throws him up, such as somebody's head or a trampoline, or he comes down from high up; when something bursts or breaks near him; and in the chases, the more the nearer the pursuer is. The console games of that time gave the idea and some of the strengths. How strongly, or not at all: OPTIONS, MORE, VIBRATION. The controller shows the strength as you choose it.
