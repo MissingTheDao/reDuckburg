@@ -18,7 +18,8 @@ the disc can go back on the shelf. Nothing is downloaded.
 - **A wide, sharp picture** in the size of your window, with as many frames per second as your screen can show. The game itself still runs at 60 steps per second.
 - **Cleaner looks:** smooth edges, and leaves without dark rims. Donald and the other figures throw shadows in their own shapes; SHADOWS under OPTIONS, MORE turns them off.
 - **Jumps that count:** a jump pressed a moment before Donald lands is no longer lost.
-- **Controllers:** plug one in while you play. The left stick runs, the right one turns the camera to the side, and the texts show the buttons of what you hold. If the controller is disconnected in a level, the menu opens.
+- **Controllers:** plug one in while you play. The left stick runs, the right one turns the camera to the side, and the texts show the buttons of what you hold. If the controller is disconnected in a level, the menu opens. It vibrates when a blow of yours lands, when you are hit, when something throws you up, and in the chases as the pursuer comes nearer. How strongly, or not at all: OPTIONS, MORE, VIBRATION.
+- **Your own buttons:** choose what each button and key does by pressing it. The pictures in the texts follow.
 - **No lost games:** Modern saves by itself when you come back to the map with something new, and CONTINUE goes on with your newest game. Games that you saved yourself are never replaced.
 - **Voices you can hear:** music and effects get quieter while somebody speaks, and quiet lines are raised.
 
@@ -62,13 +63,15 @@ changed yourself still count. `--help` lists the rest.
 | directional pad | run | - |
 | A / cross | jump, confirm | action, hit, back |
 | B / circle | action, hit, back | jump, confirm |
-| X / square | action, hit | turn the camera |
-| Y / triangle | - | turn the camera |
+| X / square | action, hit | - |
+| Y / triangle | - | - |
 | shoulder buttons | turn the camera | - |
 | left trigger, held | walk sideways | - |
 | right trigger, held | walk slowly | walk sideways |
 | right stick | turn the camera to the side | - |
 | Start | menu | - |
+
+In Modern you can choose other buttons and keys under OPTIONS, MORE, BUTTONS or KEYS: take a line, then press what it shall be. If that did something else before, the two change places. Return, Escape and Backspace always stay what they are.
 
 Where the game leads the camera itself, turning it does nothing.
 

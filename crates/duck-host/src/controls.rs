@@ -6,7 +6,8 @@
 //! which picture belongs into a prompt.
 
 use duck_seam::{GamePad, StepInput};
-use duck_settings::PadLayout;
+use duck_settings::{PadLayout, Settings};
+use retro_pads::assign::Table;
 
 /// A part of a pad by its place, whatever is printed on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,7 +75,7 @@ impl RealPad {
         }
     }
 
-    fn is_down(&self, part: Part) -> bool {
+    pub fn is_down(&self, part: Part) -> bool {
         match part {
             Part::LeftTrigger => self.triggers[0] > TRIGGER_PRESSED,
             Part::RightTrigger => self.triggers[1] > TRIGGER_PRESSED,
@@ -91,6 +92,14 @@ pub enum Control {
     /// Numbered from 1.
     Button(u8),
     Axis(Axis),
+    /// The port's own camera, to the left or to the right, as far as the right stick does.
+    Turn(Side),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    Left,
+    Right,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -106,6 +115,16 @@ pub mod key {
     pub const ESCAPE: u8 = 1;
     pub const I: u8 = 23;
     pub const LEFT_SHIFT: u8 = 42;
+    pub const LEFT_CONTROL: u8 = 29;
+    pub const RETURN: u8 = 28;
+    pub const BACKSPACE: u8 = 14;
+    pub const UP: u8 = 200;
+    pub const DOWN: u8 = 208;
+    pub const LEFT: u8 = 203;
+    pub const RIGHT: u8 = 205;
+    /// V and B, the first of those that jump and hit.
+    pub const JUMP: u8 = 47;
+    pub const HIT: u8 = 48;
 }
 
 /// The pad as the game's makers had it: buttons in the order the system numbers them.
@@ -125,34 +144,162 @@ const ORIGINAL: &[(Part, Control)] = &[
 ];
 
 /// Jump and "ok" are the game's button 2, hit and "back" its button 1: so the lower button jumps and confirms, and both
-/// buttons beside it hit and go back. The shoulders turn the camera, and the pad alone reaches every command.
+/// buttons beside it hit and go back. The shoulders turn the camera as the right stick does: the game has nothing for them. The pad alone
+/// reaches every command.
 /// The first line of a control is the one shown in prompts.
 const MODERN: &[(Part, Control)] = &[
     (Part::South, Control::Button(2)),
     (Part::West, Control::Button(1)),
     (Part::East, Control::Button(1)),
-    (Part::North, Control::Button(6)),
-    (Part::LeftShoulder, Control::Button(3)),
-    (Part::RightShoulder, Control::Button(4)),
+    (Part::LeftShoulder, Control::Turn(Side::Left)),
+    (Part::RightShoulder, Control::Turn(Side::Right)),
     (Part::LeftTrigger, Control::Button(5)),
     (Part::RightTrigger, Control::Key(key::LEFT_SHIFT)),
     (Part::Start, Control::Key(key::ESCAPE)),
     (Part::Back, Control::Key(key::I)),
 ];
 
-fn table(layout: PadLayout) -> &'static [(Part, Control)] {
-    match layout {
-        PadLayout::Original => ORIGINAL,
-        PadLayout::Modern => MODERN,
+/// The keys of the game that a player may want elsewhere, each with the one that it stands for. The first of several is the one to show.
+const KEYS: &[(u8, u8)] = &[
+    (key::UP, key::UP),
+    (key::DOWN, key::DOWN),
+    (key::LEFT, key::LEFT),
+    (key::RIGHT, key::RIGHT),
+    (key::JUMP, key::JUMP),
+    (30, key::JUMP),
+    (45, key::JUMP),
+    (key::HIT, key::HIT),
+    (57, key::HIT),
+    (46, key::HIT),
+    (31, key::HIT),
+    (key::LEFT_CONTROL, key::LEFT_CONTROL),
+    (key::LEFT_SHIFT, key::LEFT_SHIFT),
+];
+
+/// What everything that the player can press does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub kind: PadLayout,
+    pub pad: Table<Part, Control>,
+    /// From keys to those that the game knows.
+    pub keys: Table<u8, u8>,
+}
+
+impl From<PadLayout> for Layout {
+    /// As it is before a player changes it.
+    fn from(kind: PadLayout) -> Self {
+        let pad = match kind {
+            PadLayout::Original => ORIGINAL,
+            PadLayout::Modern => MODERN,
+        };
+        Self { kind, pad: Table::new(pad), keys: Table::new(KEYS) }
+    }
+}
+
+impl Layout {
+    /// With what the player has chosen. What cannot be read stays as usual, and is told.
+    pub fn of(settings: &Settings) -> (Self, Vec<String>) {
+        let mut layout = Self::from(settings.pad_layout);
+        let mut problems = vec![];
+        if layout.kind == PadLayout::Modern {
+            if let Err(why) = layout.pad.read(&settings.pad_buttons.0, Part::named, Control::named) {
+                problems.push(format!("pad_buttons: {why:?}"));
+            }
+        }
+        if let Err(why) = layout.keys.read(&settings.keys.0, |k| k.parse().ok(), |w| KEY_NAMES.iter().find(|n| n.0 == w).map(|n| n.1)) {
+            problems.push(format!("keys: {why:?}"));
+        }
+        (layout, problems)
+    }
+
+    pub fn written_pad(&self) -> String {
+        self.pad.write(|p| p.name().into(), Control::name)
+    }
+
+    pub fn written_keys(&self) -> String {
+        self.keys.write(|k| k.to_string(), |k| KEY_NAMES.iter().find(|n| n.1 == k).expect("each has a name").0)
+    }
+
+    /// What the game hears for a key.
+    pub fn key(&self, code: u8) -> u8 {
+        if self.keys.is_usual() { code } else { self.keys.does(code).unwrap_or(code) }
+    }
+}
+
+const KEY_NAMES: [(&str, u8); 8] = [
+    ("up", key::UP),
+    ("down", key::DOWN),
+    ("left", key::LEFT),
+    ("right", key::RIGHT),
+    ("jump", key::JUMP),
+    ("hit", key::HIT),
+    ("sideways", key::LEFT_CONTROL),
+    ("slowly", key::LEFT_SHIFT),
+];
+
+const PART_NAMES: [(&str, Part); 12] = [
+    ("south", Part::South),
+    ("east", Part::East),
+    ("west", Part::West),
+    ("north", Part::North),
+    ("left_shoulder", Part::LeftShoulder),
+    ("right_shoulder", Part::RightShoulder),
+    ("left_trigger", Part::LeftTrigger),
+    ("right_trigger", Part::RightTrigger),
+    ("back", Part::Back),
+    ("start", Part::Start),
+    ("left_stick", Part::LeftStickPress),
+    ("right_stick", Part::RightStickPress),
+];
+
+const CONTROL_NAMES: [(&str, Control); 8] = [
+    ("jump", Control::Button(2)),
+    ("hit", Control::Button(1)),
+    ("sideways", Control::Button(5)),
+    ("slowly", Control::Key(key::LEFT_SHIFT)),
+    ("camera_left", Control::Turn(Side::Left)),
+    ("camera_right", Control::Turn(Side::Right)),
+    ("pause", Control::Key(key::ESCAPE)),
+    ("info", Control::Key(key::I)),
+];
+
+impl Part {
+    /// What the player can choose from: everything but the sticks and the cross, which move.
+    pub const BUTTONS: [Self; 12] = {
+        let mut all = [Self::South; 12];
+        let mut i = 0;
+        while i < all.len() {
+            all[i] = PART_NAMES[i].1;
+            i += 1;
+        }
+        all
+    };
+
+    fn name(self) -> &'static str {
+        PART_NAMES.iter().find(|n| n.1 == self).map_or("none", |n| n.0)
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        PART_NAMES.iter().find(|n| n.0 == name).map(|n| n.1)
+    }
+}
+
+impl Control {
+    fn name(self) -> &'static str {
+        CONTROL_NAMES.iter().find(|n| n.1 == self).map_or("none", |n| n.0)
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        CONTROL_NAMES.iter().find(|n| n.0 == name).map(|n| n.1)
     }
 }
 
 /// The part of a pad to show for something the game asks for, `None` if no part of the pad does it.
-pub fn part_for(layout: PadLayout, wanted: Control) -> Option<Part> {
+pub fn part_for(layout: &Layout, wanted: Control) -> Option<Part> {
     if matches!(wanted, Control::Axis(Axis::X | Axis::Y)) {
         return Some(Part::LeftStick);
     }
-    table(layout).iter().find(|(_, control)| *control == wanted).map(|(part, _)| *part)
+    layout.pad.first(wanted)
 }
 
 /// Takes the rest out of a stick, round, and lets the way behind it start at zero.
@@ -227,34 +374,40 @@ pub fn apply_pad(
     input: &mut StepInput,
     real: &RealPad,
     memory: &mut PadMemory,
-    layout: PadLayout,
+    layout: &Layout,
     rest_percent: u32,
     stick_camera: bool,
 ) {
-    let [mut x, mut y] = match layout {
+    let [mut x, mut y] = match layout.kind {
         PadLayout::Original => real.left.map(|v| v.max(-32767)),
         PadLayout::Modern => without_rest(real.left, rest_percent),
     };
-    if layout == PadLayout::Modern && (x, y) == (0, 0) {
+    if layout.kind == PadLayout::Modern && (x, y) == (0, 0) {
         let way = |less, more| (i16::from(real.is_down(more)) - i16::from(real.is_down(less))) * 32767;
         (x, y) = (way(Part::Left, Part::Right), way(Part::Up, Part::Down));
     }
     let mut pad = GamePad { axes: [x, y, 0], buttons: 0 };
-    for &(part, control) in table(layout) {
+    let mut turn = 0;
+    for &(part, control) in layout.pad.rows() {
         match control {
             Control::Button(n) if real.is_down(part) => pad.buttons |= 1 << (n - 1),
             Control::Key(code) if real.is_down(part) => input.press_key(code),
             Control::Axis(Axis::Triggers) => pad.axes[2] = real.triggers[0].max(0) - real.triggers[1].max(0),
+            Control::Turn(Side::Left) if real.is_down(part) => turn -= 32767,
+            Control::Turn(Side::Right) if real.is_down(part) => turn += 32767,
             _ => {}
         }
     }
-    if layout == PadLayout::Original {
+    if layout.kind == PadLayout::Original {
         pad.buttons |= u32::from(memory.is_pulled) << (BUTTON_OF_TRIGGER - 1);
         memory.is_pulled = pad.axes[2] < HALF_WAY;
     }
     input.pad = Some(pad);
     if stick_camera {
         input.camera = without_rest(real.right, rest_percent);
+        if turn != 0 {
+            input.camera[0] = turn as i16;
+        }
     }
 }
 
@@ -264,7 +417,7 @@ mod tests {
 
     fn applied(real: &RealPad, layout: PadLayout) -> StepInput {
         let mut input = StepInput::default();
-        apply_pad(&mut input, real, &mut PadMemory::default(), layout, 15, true);
+        apply_pad(&mut input, real, &mut PadMemory::default(), &layout.into(), 15, true);
         input
     }
 
@@ -326,7 +479,7 @@ mod tests {
         let mut is_down = |pulled: i16| {
             let mut input = StepInput::default();
             let real = RealPad { triggers: [0, pulled], ..RealPad::default() };
-            apply_pad(&mut input, &real, &mut memory, PadLayout::Original, 15, false);
+            apply_pad(&mut input, &real, &mut memory, &PadLayout::Original.into(), 15, false);
             input.pad.unwrap().is_down(5)
         };
         assert_eq!([16000, 20000, 20000, 0, 0].map(&mut is_down), [false, false, true, true, false]);
@@ -372,7 +525,7 @@ mod tests {
     fn camera_stick_only_when_asked() {
         let real = RealPad { right: [32767, 0], ..Default::default() };
         let mut input = StepInput::default();
-        apply_pad(&mut input, &real, &mut PadMemory::default(), PadLayout::Original, 15, false);
+        apply_pad(&mut input, &real, &mut PadMemory::default(), &PadLayout::Original.into(), 15, false);
         assert_eq!(input.camera, [0, 0]);
         assert_eq!(applied(&real, PadLayout::Original).camera, [32767, 0]);
     }
@@ -380,15 +533,59 @@ mod tests {
     #[test]
     fn prompts_follow_the_layout() {
         let jump = Control::Button(2);
-        assert_eq!(part_for(PadLayout::Original, jump), Some(Part::East));
-        assert_eq!(part_for(PadLayout::Modern, jump), Some(Part::South));
-        assert_eq!(part_for(PadLayout::Modern, Control::Button(1)), Some(Part::West));
-        assert_eq!(part_for(PadLayout::Modern, Control::Key(key::ESCAPE)), Some(Part::Start));
-        assert_eq!(part_for(PadLayout::Original, Control::Key(key::ESCAPE)), None);
-        // Every pad button the game's shipped action list asks for exists in both layouts.
-        for n in 1..=6 {
-            assert!(part_for(PadLayout::Original, Control::Button(n)).is_some());
-            assert!(part_for(PadLayout::Modern, Control::Button(n)).is_some());
+        assert_eq!(part_for(&PadLayout::Original.into(), jump), Some(Part::East));
+        assert_eq!(part_for(&PadLayout::Modern.into(), jump), Some(Part::South));
+        assert_eq!(part_for(&PadLayout::Modern.into(), Control::Button(1)), Some(Part::West));
+        assert_eq!(part_for(&PadLayout::Modern.into(), Control::Key(key::ESCAPE)), Some(Part::Start));
+        assert_eq!(part_for(&PadLayout::Original.into(), Control::Key(key::ESCAPE)), None);
+        // Every pad button that a level of the game listens to exists in both layouts.
+        for n in [1, 2, 5] {
+            assert!(part_for(&PadLayout::Original.into(), Control::Button(n)).is_some());
+            assert!(part_for(&PadLayout::Modern.into(), Control::Button(n)).is_some());
         }
+    }
+
+    #[test]
+    fn the_shoulders_turn_the_camera_like_the_stick() {
+        let mut real = RealPad::default();
+        real.press(Part::LeftShoulder);
+        assert_eq!(applied(&real, PadLayout::Modern).camera, [-32767, 0]);
+        assert_eq!(applied(&real, PadLayout::Original).camera, [0, 0]);
+        real.press(Part::RightShoulder);
+        assert_eq!(applied(&real, PadLayout::Modern).camera, [0, 0], "both at once");
+    }
+
+    #[test]
+    fn a_player_who_has_chosen_nothing_changes_nothing() {
+        for preset in [duck_settings::Preset::Original, duck_settings::Preset::Modern] {
+            let settings = Settings::new(preset);
+            assert_eq!(Layout::of(&settings), (settings.pad_layout.into(), vec![]));
+        }
+        let layout = Layout::from(PadLayout::Modern);
+        assert!((0..=255).all(|code| layout.key(code) == code));
+        // Every key that stands for another one is one of those in the game that do the same.
+        let same: [&[u8]; 2] = [&[key::JUMP, 30, 45], &[key::HIT, 57, 46, 31]];
+        assert!(KEYS.iter().all(|(k, stands)| k == stands || same.iter().any(|s| s.contains(k) && s.contains(stands))));
+    }
+
+    #[test]
+    fn chosen_buttons_and_keys_come_back_from_the_settings() {
+        let mut layout = Layout::from(PadLayout::Modern);
+        layout.pad.give(Part::North, Control::Button(2));
+        layout.pad.give(Part::LeftTrigger, Control::Key(key::ESCAPE));
+        const W: u8 = 17;
+        layout.keys.give(W, key::UP);
+        layout.keys.give(30, key::LEFT);
+        let mut settings = Settings::new(duck_settings::Preset::Modern);
+        settings.set("pad_buttons", &layout.written_pad()).unwrap();
+        settings.set("keys", &layout.written_keys()).unwrap();
+        let (again, problems) = Layout::of(&settings);
+        assert_eq!((&again, problems), (&layout, vec![]));
+        assert_eq!([W, 30, key::UP, key::JUMP, key::RETURN].map(|k| again.key(k)), [key::UP, key::LEFT, key::UP, key::JUMP, key::RETURN]);
+        assert_eq!(part_for(&again, Control::Button(2)), Some(Part::North));
+        assert_eq!(part_for(&again, Control::Button(5)), Some(Part::Start), "the two have changed places");
+        settings.set("keys", "17:fly").unwrap();
+        let (usual, problems) = Layout::of(&settings);
+        assert!(usual.keys.is_usual() && problems.len() == 1);
     }
 }

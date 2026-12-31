@@ -38,6 +38,7 @@ impl World {
     /// If scripts want the level to begin again, that comes after the picture: see [`World::begin_again_if_asked`].
     pub fn turn(&mut self, origin: Id<Transform>, game: &mut impl Game, given: Given<impl Devices>) {
         self.minds.offers.clear();
+        self.minds.deeds.clear();
         self.step_sound(given.voices);
         game.part_is_done(Part::Sounds);
         self.step_level(origin, game);

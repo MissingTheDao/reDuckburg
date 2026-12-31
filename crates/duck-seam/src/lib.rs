@@ -149,6 +149,48 @@ pub struct Sound {
     pub spoken: bool,
 }
 
+/// Something that the player can choose a button or a key for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Jump,
+    /// Also talks and takes.
+    Hit,
+    WalkSlowly,
+    WalkSideways,
+    CameraLeft,
+    CameraRight,
+    Pause,
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// The name of a button or key, in letters that the game has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Name {
+    text: [u8; Self::MOST],
+    length: u8,
+}
+
+impl Name {
+    pub const MOST: usize = 10;
+
+    /// What is too long is cut off. One byte for each letter, as in the game's texts; others become a question mark.
+    pub fn new(text: &str) -> Self {
+        let mut name = Self::default();
+        for (place, letter) in name.text.iter_mut().zip(text.chars()) {
+            *place = u8::try_from(u32::from(letter)).unwrap_or(b'?');
+            name.length += 1;
+        }
+        name
+    }
+
+    pub fn text(&self) -> String {
+        self.text[..usize::from(self.length)].iter().map(|b| char::from(*b)).collect()
+    }
+}
+
 /// A line of the port's own page in the menu of the game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuRow {
@@ -158,6 +200,14 @@ pub enum MenuRow {
     ButtonPictures,
     ButtonHints,
     PauseWithoutPad,
+    Vibration,
+    /// These two lead to a page of their own: see [`OwnMenu::inner`].
+    PadButtons,
+    Keys,
+    /// On such a page: what the button or key is for.
+    Does(Deed),
+    /// On such a page: everything as it was at first.
+    UsualOnes,
     SaveAfterLevel,
     LoadingPicture,
     FigureShadows,
@@ -171,6 +221,11 @@ pub enum MenuValue {
     Percent(u8),
     /// 0 is off.
     Seconds(u8),
+    /// There is more behind it.
+    Leads,
+    Named(Name),
+    /// The player is to press what it shall be. The game hears nothing meanwhile.
+    Asks,
 }
 
 /// What the port has in the menu besides the game's own lines.
@@ -178,6 +233,8 @@ pub enum MenuValue {
 pub struct OwnMenu<'a> {
     /// `None`: there is no page.
     pub rows: Option<&'a [(MenuRow, MenuValue)]>,
+    /// The rows are those of the page behind this row. Going back wishes for [`MenuWish::Outer`].
+    pub inner: Option<MenuRow>,
     /// CONTINUE above NEW GAME. `None`: there is no such line.
     pub continues: Option<MenuLine>,
     /// On the plates of a world, where the game has no menu, Escape opens a page of ours.
@@ -201,6 +258,8 @@ pub const OWN_VOICE: VoiceId = VoiceId(u32::MAX);
 pub enum MenuWish {
     /// The next value, or the one before.
     Change { row: MenuRow, more: bool },
+    /// Back from a page behind a row.
+    Outer,
     /// CONTINUE was taken. The game hears nothing until its menu is gone or the player goes to another line.
     Continue,
     /// TO THE MENU was taken on our page on the map.
@@ -225,6 +284,14 @@ pub struct NextLevel<'a> {
     pub with_picture: bool,
     /// The next step reads: the picture, if it was not read yet, else the files of the level.
     pub is_due: bool,
+}
+
+/// See [`Game::felt`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Felt {
+    pub name: String,
+    pub motors: [f32; 2],
+    pub steps: u32,
 }
 
 pub trait Game {
@@ -274,9 +341,13 @@ pub trait Game {
     }
 
     /// The player moves somebody: no menu, no film, no cut, nothing is loaded.
-    fn is_in_hand(&self) -> bool {
-        true
-    }
+    fn is_in_hand(&self) -> bool;
+
+    /// How strongly the heavy and the light motor of the pad in hand are to run now, from 0 to 1.
+    fn vibration(&self) -> [f32; 2];
+
+    /// What made it vibrate in the last step, for the log: names, with the strength of both motors and for how many steps.
+    fn felt(&self) -> Vec<Felt>;
 
     /// The level whose files the game reads next. Not before the last film is in memory: two who read from one disk are slower than one.
     fn next_level(&self) -> Option<NextLevel<'_>> {

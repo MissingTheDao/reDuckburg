@@ -1,6 +1,6 @@
 //! How scripts run: rules, stories, statements, subroutines and the actions that take several steps.
 
-use super::mind::{Action, Behaviour, Hold, Place, Runner, Waiting, LAST_FRAME, PLAY_STATE, STATE_OVER, WAIT};
+use super::mind::{Action, Behaviour, Hold, Place, Runner, Waiting, What, LAST_FRAME, PLAY_STATE, STATE_OVER, WAIT};
 use super::*;
 use crate::parts::Occasion;
 use crate::steps::Script;
@@ -23,7 +23,7 @@ pub mod answer {
 /// Changes of behaviour in one step that are more than any script means.
 const MOST_CHANGES: u32 = 1000;
 
-mod keyword {
+pub(super) mod keyword {
     pub const IF: u32 = 0;
     pub const IF_NOT: u32 = 1;
     /// "If", but only in every second, fourth, eighth and sixteenth run of the actor's scripts.
@@ -256,6 +256,14 @@ impl Machine<'_> {
         Ok(Some(action.place))
     }
 
+    /// Whatever the branches around this statement were taken for has a consequence now.
+    fn does_something(&mut self, at: usize) {
+        let code = self.code;
+        for because in self.because.extract_if(.., |b| b.code == code && b.branch.contains(&at)).collect::<Vec<_>>() {
+            because.found.into_iter().for_each(|(variable, is)| self.note(What::Finds { variable, is }));
+        }
+    }
+
     /// Runs statements until one says otherwise or the script ends. The place is that of the next one.
     fn run_from(&mut self, from: Place) -> Result<(u8, Place)> {
         let outer = std::mem::replace(&mut self.code, from.code);
@@ -266,7 +274,11 @@ impl Machine<'_> {
 
     pub(super) fn run_statements(&mut self, mut at: usize) -> Result<(u8, usize)> {
         let (answered, next) = loop {
-            let depth = self.node(at)?.depth;
+            let node = self.node(at)?;
+            let depth = node.depth;
+            if !self.because.is_empty() && !matches!(node.op, Op::Keyword(_) | Op::End) {
+                self.does_something(at);
+            }
             let (value, next) = self.eval(at)?;
             let given = match value {
                 Value::Answer(given) => given,
@@ -350,7 +362,15 @@ impl Machine<'_> {
     fn branch(&mut self, id: u32, at: usize) -> Result<usize> {
         let is_due = id < keyword::IF_EVERY_2 || self.world.play.script_number & ((1 << (id - 1)) - 1) == 0;
         let (holds, next) = if is_due {
-            let (value, next) = self.eval(at)?;
+            let outer = std::mem::take(&mut self.found);
+            let result = self.eval(at);
+            let found = std::mem::replace(&mut self.found, outer);
+            let (value, next) = result?;
+            if value.is_true() && id != keyword::IF_NOT && !found.is_empty() {
+                // An empty branch has nothing to do.
+                let end = self.skip_rest(next + 1).unwrap_or(next);
+                self.because.push(Because { code: self.code, branch: next..end, found });
+            }
             (value.is_true() != (id == keyword::IF_NOT), next)
         } else {
             (false, self.skip_rest(at)?)

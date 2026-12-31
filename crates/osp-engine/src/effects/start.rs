@@ -22,6 +22,13 @@ const STILL: Manner = Manner {
     is_crowd: false,
 };
 
+const BLAST: Manner = Manner { growth: Growth::Faster, fade: Fade::Fastest, ..STILL };
+const SPLINTER: Manner = Manner { motion: Motion::Falls, growth: Growth::Shrinks, fade: Fade::Slow, ..STILL };
+const SHARD: Manner = Manner { motion: Motion::FallsFast, growth: Growth::Flickers, fade: Fade::Medium, ..STILL };
+const JET: Manner = Manner { motion: Motion::Slows, fade: Fade::Medium, ..STILL };
+const PUFF_OF_BRAWL: Manner = Manner { motion: Motion::Straight, growth: Growth::Slow, fade: Fade::Slowest, ..STILL };
+const PUFF_OF_RING: Manner = Manner { motion: Motion::Straight, growth: Growth::Fast, fade: Fade::Medium, ..STILL };
+
 /// Sizes and heights when the rain has come down.
 const RINGS: Manner = Manner { growth: Growth::Fast, fade: Fade::Medium, look: Look::Flat, ..STILL };
 
@@ -33,6 +40,41 @@ impl World {
         if !maker.start(number, position, way, size) {
             *self.minds.unknown.entry(("effect", number)).or_default() += 1;
         }
+    }
+}
+
+/// What a new effect stands for, as far as somebody could feel it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Impact {
+    Blast,
+    /// Wood that breaks.
+    Splinters,
+    /// Something heavy comes down: dust all around it.
+    Stomp,
+    /// Donald and somebody else in a cloud.
+    Brawl,
+    /// Shards fly: from a magic book beside Donald, or from a boss that was hit.
+    Shards,
+    /// Light from what Donald has just got.
+    Light,
+}
+
+impl World {
+    /// Everything of this kind that began in the last step, and where. One effect can be there several times.
+    pub fn impacts(&self) -> impl Iterator<Item = (Impact, Vec3)> + '_ {
+        // The clock goes on between the scripts and the effects, so what is new has the time from before this step.
+        const ROUNDING: f32 = 0.001;
+        let since = self.effects.last_step - self.effects.step - ROUNDING;
+        self.effects.particles.iter().filter(move |p| p.began >= since).filter_map(|p| match p.manner {
+            BLAST => Some((Impact::Blast, p.start)),
+            SPLINTER => Some((Impact::Splinters, p.start)),
+            // Each puff goes outwards by as much as it is away from the middle.
+            PUFF_OF_RING => Some((Impact::Stomp, [p.start[0] - p.way[0], p.start[1] - p.way[1], p.start[2]])),
+            PUFF_OF_BRAWL => Some((Impact::Brawl, p.start)),
+            SHARD => Some((Impact::Shards, p.start)),
+            JET => Some((Impact::Light, p.start)),
+            _ => None,
+        })
     }
 }
 
@@ -164,8 +206,7 @@ impl Maker<'_> {
                 self.make(grows, from, way, 0.01, square(half));
             }
             47 => {
-                let blast = Manner { growth: Growth::Faster, fade: Fade::Fastest, ..STILL };
-                self.make(blast, at, way, 0.01, square(size));
+                self.make(BLAST, at, way, 0.01, square(size));
             }
             50 => {
                 self.effects.wind = at;
@@ -197,13 +238,7 @@ impl Maker<'_> {
             69 => self.lightning(at, way),
             105 | 700 => {
                 let (count, s) = if number == 700 { (5, 0.4) } else { ((way[1] as i32).wrapping_add(1) as u32, way[0]) };
-                let shard = Manner {
-                    motion: Motion::FallsFast,
-                    growth: Growth::Flickers,
-                    fade: Fade::Medium,
-                    ..STILL
-                };
-                self.burst(shard, count, at, size, s);
+                self.burst(SHARD, count, at, size, s);
             }
             110 => {
                 let dark = self.make(Manner { motion: Motion::Rectangle, ..STILL }, at, way, size, [1.0; 2]);
@@ -243,7 +278,6 @@ impl Maker<'_> {
     /// Four puffs at one's feet.
     fn dust(&mut self, at: Vec3, size: f32) {
         let z = (Wide::from(at[2]) + Wide::from(0.6f32)) as f32;
-        let puff = Manner { motion: Motion::Straight, growth: Growth::Slow, fade: Fade::Slowest, ..STILL };
         let puffs: [(f32, f32, Vec3, [f32; 2]); 4] = [
             (0.5, 0.8, [1.0, 0.56, -0.53], [0.8, 0.8]),
             (-0.5, 1.5, [-0.5, -0.98, 0.23], [0.5, 0.6]),
@@ -252,7 +286,7 @@ impl Maker<'_> {
         ];
         for (y, up, way, s) in puffs {
             self.unused();
-            self.make(puff, [at[0], at[1] + y, z + up], way, size, s);
+            self.make(PUFF_OF_BRAWL, [at[0], at[1] + y, z + up], way, size, s);
         }
     }
 
@@ -290,8 +324,7 @@ impl Maker<'_> {
         // The original's circle is not quite one.
         #[expect(clippy::approx_constant)]
         const CIRCLE: f32 = 6.28;
-        let puff =
-            Manner { motion: Motion::Straight, growth: Growth::Fast, fade: Fade::Medium, is_timed, ..STILL };
+        let puff = Manner { is_timed, ..PUFF_OF_RING };
         for i in 0..count {
             let (sin, cos) = sin_cos(mul(i as f32, CIRCLE) / Wide::from(count as f32));
             self.unused();
@@ -312,8 +345,7 @@ impl Maker<'_> {
             let speed = ((self.part(1.7f32.into()) + 0.5) * Wide::from(size)) as f32;
             let s = self.between(0.8, 0.7);
             let from = std::array::from_fn(|i| (mul(ahead, way[i]) + Wide::from(at[i])) as f32);
-            let manner = Manner { motion: Motion::Slows, fade: Fade::Medium, ..STILL };
-            self.make(manner, from, way.map(|x| speed * x), speed, [s; 2]);
+            self.make(JET, from, way.map(|x| speed * x), speed, [s; 2]);
         }
     }
 
@@ -323,11 +355,10 @@ impl Maker<'_> {
         let span = (wide + wide - Wide::from(least)) as f32;
         let span_up = (wide * 6.0 - Wide::from(least_up)) as f32;
         let span_size = (mul(size, 0.16) - Wide::from(least_size)) as f32;
-        let manner = Manner { motion: Motion::Falls, growth: Growth::Shrinks, fade: Fade::Slow, ..STILL };
         for _ in 0..9 {
             let way = [self.between(least, span), self.between(least, span), self.between(least_up, span_up)];
             let s = self.between(least_size, span_size);
-            self.make(manner, at, way, size, [s; 2]);
+            self.make(SPLINTER, at, way, size, [s; 2]);
         }
     }
 

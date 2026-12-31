@@ -16,6 +16,7 @@ use osp_image::{Field, Id, Image, LayoutError, Link, OrigLayout};
 pub use draw::Looks;
 pub use overlay::*;
 pub use prompts::*;
+pub use start::Impact;
 pub use wave::Wave;
 
 /// A picture that effects show. It can be a sequence of pictures.

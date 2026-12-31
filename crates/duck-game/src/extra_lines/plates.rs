@@ -5,7 +5,7 @@
 //! stands still and knows nothing of it. TO THE MENU leaves the map just as Escape does in the house: with everything that was reached.
 
 use super::words;
-use super::{centered, own_page, Buttons, Heard, Repeat, FAINT, ROWS};
+use super::{centered, own_page, Buttons, Heard, Inner, Repeat, FAINT, ROWS};
 use duck_seam::{MenuRow, MenuValue, MenuWish, OwnMenu, StepInput};
 use osp_engine::effects::{Color, Line, OwnLine};
 use osp_engine::scene::SceneNode;
@@ -78,6 +78,7 @@ pub struct PlatesPage {
     repeat: Repeat,
     settings: Vec<(MenuRow, MenuValue)>,
     can_leave: bool,
+    inner: Inner,
 }
 
 impl PlatesPage {
@@ -97,6 +98,10 @@ impl PlatesPage {
         self.settings = menu.rows.map(<[_]>::to_vec).unwrap_or_default();
         self.can_leave = can_leave;
         let was_open = self.is_open();
+        if let At::Settings { row, top } = self.at {
+            let (row, top) = self.inner.follow(menu.inner, (row, top), self.settings.len());
+            self.at = At::Settings { row, top };
+        }
         let mut heard = Heard::default();
         // The one who opened it may have switched it off on it: it stays until it is closed.
         match self.at {
@@ -116,6 +121,7 @@ impl PlatesPage {
                     Row::ToTheMenu => (self.at, heard.wish) = (At::Closed, Some(MenuWish::LeaveMap)),
                 }
             }
+            At::Settings { .. } if (new.escape || new.back) && menu.inner.is_some() => heard.wish = Some(MenuWish::Outer),
             At::Settings { .. } if new.escape || new.back => self.at = At::List(1),
             At::Settings { row, top } => {
                 let count = self.settings.len();
@@ -157,7 +163,7 @@ impl PlatesPage {
         match self.at {
             At::Closed => vec![],
             At::List(line) => self.rows().enumerate().map(|(i, row)| line_of(i, row, line)).collect(),
-            At::Settings { row, top } => own_page(words, words.options, &self.settings, row, top, &like),
+            At::Settings { row, top } => own_page(words, self.inner.page.map_or(words.options, |page| words.row(page)), &self.settings, row, top, &like),
         }
     }
 }

@@ -1,0 +1,6 @@
+[package]
+name = "retro-pads"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "What a port of an old game needs around a pad: shocks for its motor, and buttons that the player assigns. Knows no game and no device."

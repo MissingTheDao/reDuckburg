@@ -1,3 +1,4 @@
+use super::mind::{Deed, What};
 use super::*;
 use crate::dynamics::response::touched;
 use crate::math::{length_squared, mul};
@@ -8,25 +9,54 @@ impl Machine<'_> {
     /// Scripts ask for the key only when everything else is as they want it, how near Donald is above all. His own ask for it all the time.
     fn note_offer(&mut self, at: usize) {
         let Ok(Node { op: Op::Literal(Value::Control(Some(control))), .. }) = self.node(at) else { return };
-        let is_hero = self.world.play.hero.is_some_and(|hero| self.world.actor_id(hero) == self.me);
-        if !is_hero && self.world.bindings.is_for_hitting(control) && !self.world.minds.offers.contains(&self.me) {
+        if !self.is_hero() && self.world.bindings.is_for_hitting(control) && !self.world.minds.offers.contains(&self.me) {
             self.world.minds.offers.push(self.me);
+        }
+    }
+
+    fn is_hero(&self) -> bool {
+        self.world.play.hero.is_some_and(|hero| self.world.actor_id(hero) == self.me)
+    }
+
+    pub(super) fn note(&mut self, what: What) {
+        if !self.is_hero() {
+            self.world.minds.deeds.push(Deed { by: self.me, what });
+        }
+    }
+
+    /// The number of a variable of the player's figure, if one is asked for here.
+    fn of_hero(&self, at: usize) -> Option<u8> {
+        let ops = self.nodes().get(at..at + 3)?;
+        match [ops[0].op, ops[1].op, ops[2].op] {
+            [Op::Operator(operators::DOT), Op::Keyword(run::keyword::HERO), Op::Variable(i)] => Some(i),
+            _ => None,
         }
     }
 
     pub(super) fn condition(&mut self, id: u32, at: usize) -> Result<(bool, usize)> {
         match id {
             0 | 1 => {
+                let found = self.found.len();
                 let (first, at) = self.eval(at)?;
                 // The second side is evaluated only if it decides.
-                if first.is_true() != (id == 0) {
-                    return Ok((first.is_true(), self.skip_rest(at)?));
+                let (holds, next) = if first.is_true() != (id == 0) {
+                    (first.is_true(), self.skip_rest(at)?)
+                } else {
+                    let (second, next) = self.eval(at)?;
+                    (second.is_true(), next)
+                };
+                if !holds {
+                    self.found.truncate(found);
                 }
-                let (second, next) = self.eval(at)?;
-                Ok((second.is_true(), next))
+                Ok((holds, next))
             }
             2 => {
+                let found = self.found.len();
                 let (v, next) = self.eval(at)?;
+                self.found.truncate(found);
+                if let Some(variable) = self.of_hero(at).filter(|_| !v.is_true()) {
+                    self.found.push((variable, 0));
+                }
                 Ok((!v.is_true(), next))
             }
             // Meant as "one or the other, not both", but the original compares the first with itself: never true.
@@ -36,9 +66,14 @@ impl Machine<'_> {
                 Ok((false, next))
             }
             4..=9 => {
+                let variable = self.of_hero(at);
                 let (a, at) = self.eval(at)?;
                 let (b, next) = self.eval(at)?;
-                Ok((compare(id, a, b)?, next))
+                let holds = compare(id, a, b)?;
+                if let (4, true, Some(variable), Value::Integer(is)) = (id, holds, variable, b) {
+                    self.found.push((variable, is));
+                }
+                Ok((holds, next))
             }
             44..=47 => {
                 if id == 45 {

@@ -1,10 +1,11 @@
+use super::mind::What;
 use super::*;
 use crate::math::{mul, scale};
 
 /// Divisors up to this size count as zero.
 const TINY: f32 = 1.175_495e-38;
 
-const DOT: u32 = 12;
+pub(super) const DOT: u32 = 12;
 const ITEM: u32 = 26;
 const ASSIGN: u32 = 11;
 const PLUS_ONE: u32 = 9;
@@ -121,6 +122,11 @@ impl Machine<'_> {
         let (target, axis, at) = self.place_to_assign(at)?;
         if id == ASSIGN && axis.is_none() {
             let (value, next) = self.eval(at)?;
+            if let Target::Variable(owner, variable) = target {
+                if self.world.play.hero.is_some_and(|hero| self.world.actor_id(hero) == owner) {
+                    self.note(What::Sets { variable, to: value.as_integer().unwrap_or_default() });
+                }
+            }
             self.set(target, value)?;
             return Ok((DONE, next));
         }

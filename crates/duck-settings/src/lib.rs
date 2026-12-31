@@ -8,7 +8,7 @@
 
 mod value;
 
-pub use value::{Aspect, Filter, FrameRate, Language, Limit, PadLayout, Resolution, Seconds, StepLength, Value, Volume};
+pub use value::{Aspect, Filter, FrameRate, Language, Limit, PadLayout, Resolution, Seconds, StepLength, Value, Volume, Written};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Preset {
@@ -167,11 +167,18 @@ settings! {
 
     /// Which button of a pad does what.
     Controls Output pad_layout: PadLayout = PadLayout::Original, PadLayout::Modern;
-    /// The right stick turns the camera to the side. Actors that only the turned picture shows wake up, too, so scripts that ask whether
+    /// What the buttons of a pad do, if the player has chosen it: `button:deed` for each, best left to the page BUTTONS. Only with the modern layout.
+    Controls Personal pad_buttons: Written = Written::usual(), Written::usual();
+    /// The same for the keyboard, by the numbers of the keys.
+    Controls Personal keys: Written = Written::usual(), Written::usual();
+    /// The right stick and two buttons turn the camera to the side. Actors that only the turned picture shows wake up, too, so scripts that ask whether
     /// somebody is seen can hear yes a little earlier than in the game.
     Controls State stick_camera: bool = false, true;
     /// The menu of a level opens when the pad in use is gone: its cable was pulled out or its battery is empty.
     Controls Output pause_without_pad: bool = false, true;
+    /// How strongly the pad in hand vibrates, in percent; 0 is off. It does so while Donald steams with rage, as on the Dreamcast, and at hits, blasts
+    /// and heavy blows, as on the PlayStation; 100 is as strong as there. The PC has nothing for a pad.
+    Controls Output vibration: Volume = Volume::NONE, Volume::FULL;
     /// A key that went down and up again between two steps counts for one. The game misses it.
     Controls State short_presses: bool = false, true;
     /// A jump that is pressed up to 8 steps before Donald lands counts as he lands. The game only knows a press in the very step in which he

@@ -387,6 +387,9 @@ pub struct Minds {
     /// Who waited in this step for the player to press the key for hitting, and nothing else was missing: somebody to talk to, a plate, a door. Only for
     /// drawing; no script knows of it.
     pub offers: Vec<Id<crate::world::Actor>>,
+    /// What the scripts of others found out about the player's figure or did to it in this step. Only for what the player shall feel; no script knows
+    /// of it.
+    pub deeds: Vec<Deed>,
     /// How often scripts asked for a place behind the end of a list; see [`super::Machine::number_at`].
     pub beyond: usize,
     /// What was asked for by a number that is not known here, and how often. Something else stood in for it.
@@ -398,6 +401,24 @@ pub struct Minds {
     /// Those that are new, until somebody takes them from here.
     pub newly_passed: Vec<String>,
     pub broken: Broken,
+}
+
+/// Something between the player's figure and somebody else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deed {
+    pub by: Id<crate::world::Actor>,
+    pub what: What,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// It did something because this variable of the player's figure is so. Nobody is told of a blow: whoever can be struck asks for himself, in
+    /// every step, whether the figure is near, and what it is about.
+    Finds { variable: u8, is: i32 },
+    /// It gave the figure's variable a value.
+    Sets { variable: u8, to: i32 },
+    /// It hit the figure.
+    Hits,
 }
 
 /// For tests: what shall not work, as if it were not known.
@@ -421,6 +442,7 @@ impl Default for Minds {
             stick: Stick::default(),
             steering: Steering::default(),
             offers: vec![],
+            deeds: vec![],
             beyond: 0,
             unknown: BTreeMap::new(),
             passes_over: false,

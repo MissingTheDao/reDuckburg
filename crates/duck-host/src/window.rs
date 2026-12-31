@@ -1,6 +1,7 @@
 //! The window, its keyboard and its pads. The only place that talks to SDL.
 
 use crate::controls::{Part, RealPad};
+use crate::motors::{open_pad, Motors};
 use crate::glyph::Family;
 use crate::scan;
 use retro_sdl::gamepad::{self, Pads};
@@ -13,6 +14,9 @@ use std::ptr::{null_mut, NonNull};
 pub struct Window {
     raw: *mut SDL_Window,
     pads: Pads,
+    motors: Motors,
+    /// The pad that the log knows.
+    told: Option<u32>,
     /// Scan codes held down.
     held: Vec<u8>,
     /// Pressed since the last look, so that a quick tap between two steps is not lost.
@@ -68,7 +72,7 @@ impl Window {
             return Err(failure("no window"));
         }
         SDL_SyncWindow(raw);
-        let window = Self { raw, pads: Pads::open(None)?, held: vec![], tapped: vec![] };
+        let window = Self { raw, pads: Pads::open(None)?, motors: Motors::default(), told: None, held: vec![], tapped: vec![] };
         let handles = window.handles()?;
         Ok((window, handles))
     }
@@ -203,7 +207,32 @@ impl Window {
     }
 
     pub fn pad(&mut self) -> Option<RealPad> {
-        self.pads.poll().map(|s| real_pad(&s))
+        let read = self.pads.poll().map(|s| real_pad(&s));
+        let pad = read.and_then(|_| open_pad());
+        let id = pad.map(|p| p.0 .0);
+        if id != self.told {
+            self.told = id;
+            match pad {
+                Some((id, pad)) => crate::tell!("a pad: {}", about(id, pad)),
+                None => crate::tell!("the pad is gone"),
+            }
+        }
+        read
+    }
+
+    /// Lets the pad in use vibrate, the heavy motor and the light one with a strength from 0 to 1. To be asked for in every picture.
+    pub fn vibrate(&mut self, motors: [f32; 2]) {
+        self.motors.run(motors);
+    }
+
+    /// How many commands went to the motors.
+    pub fn commands(&self) -> usize {
+        self.motors.commands()
+    }
+
+    /// What was written to the motors, for the log.
+    pub fn about_motors(&self) -> Option<String> {
+        self.motors.summary()
     }
 
     /// Maker of the pad in use, for the pictures in prompts.
@@ -218,6 +247,25 @@ impl Window {
                 Family::of(SDL_GetGamepadVendorForID(id), SDL_GetGamepadProductForID(id), SDL_GetGamepadTypeForID(id).0, deck)
             })
         }
+    }
+}
+
+/// For the log.
+fn about(id: SDL_JoystickID, pad: *mut SDL_Gamepad) -> String {
+    unsafe {
+        let text = |p: *const std::ffi::c_char| if p.is_null() { "?".into() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() };
+        let mut count = 0;
+        SDL_free(SDL_GetGamepads(&mut count).cast());
+        let vibrates = SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+        format!(
+            "{}, {:04x}:{:04x}, at {}, number {} of {count}, it can vibrate: {}",
+            text(SDL_GetGamepadName(pad)),
+            SDL_GetGamepadVendor(pad),
+            SDL_GetGamepadProduct(pad),
+            text(SDL_GetGamepadPath(pad)),
+            id.0,
+            if vibrates { "yes" } else { "NO" }
+        )
     }
 }
 

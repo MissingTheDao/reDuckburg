@@ -224,6 +224,7 @@ impl Value for Limit {
 pub struct Volume(u8);
 
 impl Volume {
+    pub const NONE: Self = Self(0);
     pub const FULL: Self = Self(100);
 
     pub fn percent(percent: u8) -> Option<Self> {
@@ -236,6 +237,26 @@ impl Volume {
 
     pub fn gain(self) -> f32 {
         f32::from(self.0) / 100.0
+    }
+}
+
+/// Words that the port reads later: the buttons that the player has assigned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written(pub String);
+
+impl Written {
+    pub fn usual() -> Self {
+        Self("usual".into())
+    }
+}
+
+impl Value for Written {
+    fn write(&self) -> String {
+        self.0.clone()
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        (!text.is_empty()).then(|| Self(text.into()))
     }
 }
 

@@ -1,5 +1,7 @@
 //! From SDL's key numbers (USB) to the PC scan codes the game knows (set 1; 128 is added for the extended keys).
 
+use sdl3_sys::everything::*;
+
 /// Letters A to Z in USB order.
 const LETTERS: [u8; 26] =
     [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
@@ -27,6 +29,22 @@ pub fn from_sdl(scancode: u32) -> Option<u8> {
         83..=100 => at(&NUMBERS, 83),
         224..=231 => at(&HELD, 224),
         _ => None,
+    }
+}
+
+/// What is printed on a key of the player's keyboard, in capital letters and short: `W`, `L SHIFT`.
+pub fn key_name(code: u8) -> String {
+    let Some(scancode) = (4..=231).find(|s| from_sdl(*s) == Some(code)) else { return code.to_string() };
+    let name = unsafe {
+        let key = SDL_GetKeyFromScancode(SDL_Scancode(scancode as i32), SDL_KMOD_NONE, false);
+        std::ffi::CStr::from_ptr(SDL_GetKeyName(key)).to_string_lossy().to_uppercase()
+    };
+    match name.split_once(' ') {
+        _ if name.is_empty() => code.to_string(),
+        Some(("LEFT", what)) => format!("L {what}"),
+        Some(("RIGHT", what)) => format!("R {what}"),
+        Some(("KEYPAD", what)) => format!("NUM {what}"),
+        _ => name,
     }
 }
 
@@ -72,5 +90,11 @@ mod tests {
         codes.dedup();
         assert_eq!(codes.len(), all);
         assert!(all > 100);
+    }
+
+    #[test]
+    fn keys_have_names() {
+        // Without a window SDL knows the American keyboard.
+        assert_eq!([17, 42, 157, 57, 200, 71].map(key_name), ["W", "L SHIFT", "R CTRL", "SPACE", "UP", "NUM 7"]);
     }
 }

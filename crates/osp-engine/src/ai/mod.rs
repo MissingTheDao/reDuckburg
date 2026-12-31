@@ -278,6 +278,17 @@ pub struct Machine<'a> {
     asks: u8,
     /// How many nodes were passed over in this step.
     passed: u32,
+    /// Variables of the player's figure that are as the running condition wants them, and what they are.
+    found: Vec<(u8, i32)>,
+    /// Branches that were taken because of such variables, until something is done in them.
+    because: Vec<Because>,
+}
+
+/// A script may ask first how the figure is and then how near, or the other way round: it has met the figure when it does something after all that.
+struct Because {
+    code: Id<Code>,
+    branch: std::ops::Range<usize>,
+    found: Vec<(u8, i32)>,
 }
 
 /// So many nodes are passed over in one step before the script stops for this step after all: a loop without its action would never end.
@@ -301,6 +312,8 @@ impl<'a> Machine<'a> {
             answered: 0,
             asks: 0,
             passed: 0,
+            found: vec![],
+            because: vec![],
         }
     }
 

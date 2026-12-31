@@ -219,6 +219,7 @@ dependencies = [
  "duck-seam",
  "osp-engine",
  "osp-image",
+ "retro-pads",
 ]
 
 [[package]]
@@ -233,6 +234,7 @@ dependencies = [
  "duck-settings",
  "osp-engine",
  "osp-image",
+ "retro-pads",
  "retro-sdl",
  "retro-wgpu",
  "sdl3-sys",
@@ -885,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "reduckburg"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "duck-formats",
  "duck-game",
@@ -910,6 +912,10 @@ source = "git+https://github.com/MissingTheDao/retro-audio?rev=c690b37532d142938
 dependencies = [
  "sdl3-sys",
 ]
+
+[[package]]
+name = "retro-pads"
+version = "0.0.0"
 
 [[package]]
 name = "retro-sdl"

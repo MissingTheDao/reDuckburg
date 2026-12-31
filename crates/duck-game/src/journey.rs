@@ -7,9 +7,10 @@ use crate::language_page::{self, Passing};
 use crate::level_start::StartError;
 use crate::loading::Film;
 use crate::own_saves::{Continues, OwnSaves, Sign};
+use crate::shocks::{self, Shocks};
 use crate::sounds::{load, LevelSounds};
 use crate::visit::Visit;
-use duck_seam::{FileChange, Game, Loading, MenuSettings, MenuWish, NextLevel, OwnMenu, StepCause, StepInput, Stepped};
+use duck_seam::{Felt, FileChange, Game, Loading, MenuSettings, MenuWish, NextLevel, OwnMenu, StepCause, StepInput, Stepped};
 use osp_engine::draw::DrawList;
 use osp_engine::progress::Passage;
 use osp_engine::random::Random;
@@ -77,6 +78,7 @@ pub struct Journey {
     place: Place,
     /// Of the level, or of the last one.
     name: String,
+    shocks: Shocks,
 }
 
 /// What a player brings along who has just started the program: nothing but chance. The same `seed` gives the same game.
@@ -99,7 +101,12 @@ impl Journey {
         let films = if level.eq_ignore_ascii_case(FIRST_LEVEL) { &[Film::Logo][..] } else { &[] };
         let place = Place::Between(Box::new(Between::new(level, films, first, more_keys_end_films, &sources)?));
         let settings = MenuSettings { brightness: first_brightness, language, screen: None };
-        Ok(Self { sources, disk, own_saves, changes: vec![], settings, has_told_settings: false, more_keys_end_films, escape_ends, forgets_stick, holds_escape: false, complaints, first_language: language, passing: Passing::default(), place, name: String::new() })
+        Ok(Self { sources, disk, own_saves, changes: vec![], settings, has_told_settings: false, more_keys_end_films, escape_ends, forgets_stick, holds_escape: false, complaints, first_language: language, passing: Passing::default(), place, name: String::new(), shocks: Shocks::default() })
+    }
+
+    /// What the last step brought that a hand can feel, for whoever counts.
+    pub fn moments(&self) -> &[shocks::Moment] {
+        self.shocks.new()
     }
 
     /// `None` between two levels.
@@ -319,6 +326,10 @@ impl Game for Journey {
         // Without the next level there is nothing to go on with.
         let mut stepped =
             self.go_on(cause).unwrap_or_else(|why| Stepped { broken: Some(why.to_string()), end: true, ..Stepped::default() });
+        match &self.place {
+            Place::Level(level) => self.shocks.step(level.stage().world(), &self.name, &stepped),
+            Place::Between(_) => self.shocks = Shocks::default(),
+        }
         stepped.notes.append(&mut self.complaints);
         stepped.files.append(&mut self.changes);
         if !std::mem::replace(&mut self.has_told_settings, true) {
@@ -412,6 +423,14 @@ impl Game for Journey {
             let is_quiet = !world.play.is_away && !world.effects.hides_scene && world.session.departure.is_none();
             !self.is_in(FIRST_LEVEL) && is_quiet && world.play.hero.is_some_and(|hero| plates::is_players(world, hero))
         })
+    }
+
+    fn vibration(&self) -> [f32; 2] {
+        self.shocks.motors()
+    }
+
+    fn felt(&self) -> Vec<Felt> {
+        self.shocks.new().iter().map(|m| shocks::feel(*m)).zip(self.shocks.new()).map(|(s, m)| Felt { name: format!("{m:?}"), motors: s.motors, steps: s.lasts }).collect()
     }
 
     fn next_level(&self) -> Option<NextLevel<'_>> {

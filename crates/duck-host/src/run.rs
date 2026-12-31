@@ -7,17 +7,20 @@ use crate::clock::Clock;
 use crate::controls;
 use crate::keep::{self, Answer, Folder, Writer};
 use crate::glyph::Family;
+use crate::felt::Told;
 use crate::hold::{Dim, Hold};
+use crate::own_buttons::{self, OwnButtons};
 use crate::own_settings;
 use crate::prompts::Prompts;
 use crate::patient::Patient;
 use crate::record::Recorder;
+use crate::scan::key_name;
 use crate::times::Times;
 use crate::window::Window;
 use duck_audio::retro_audio::backend::{AudioOutput, NullOutput, Sdl3Output};
 use duck_audio::{original, Voices};
 use duck_render::{picture_size, GameRenderer};
-use duck_seam::{Assets, Game, MenuLine, MenuSettings, MenuWish, Own, OwnMenu, StepCause, StepInput, OWN_VOICE};
+use duck_seam::{Assets, Game, MenuLine, MenuRow, MenuSettings, MenuWish, Own, OwnMenu, StepCause, StepInput, OWN_VOICE};
 use duck_settings::{Resolution, Settings, Value};
 use osp_engine::draw::DrawList;
 use osp_engine::voice::VoiceReport;
@@ -359,6 +362,9 @@ fn take_over(
     Ok(())
 }
 
+/// So long the pad shows how strong a chosen strength is.
+const SAMPLE: Duration = Duration::from_millis(500);
+
 /// The game knows nothing of the sound of our own lines in its menu.
 fn without_ours(mut report: VoiceReport) -> VoiceReport {
     report.ended.retain(|v| *v != OWN_VOICE);
@@ -413,6 +419,12 @@ pub fn run(
     let mut next_picture = begin;
     let mut list = DrawList::default();
     let mut pad_memory = controls::PadMemory::default();
+    let (mut layout, problems) = controls::Layout::of(settings);
+    problems.iter().for_each(|why| crate::tell!("the chosen buttons do not count, {why}"));
+    let mut own_buttons = OwnButtons::default();
+    // The player has just chosen how strongly it vibrates, and feels it.
+    let mut sample: Option<Instant> = None;
+    let mut told = Told::default();
     let mut pad_watch = controls::PadWatch::default();
     let mut asked = false;
     let mut hold = Hold::default();
@@ -473,6 +485,7 @@ pub fn run(
         }
         if is_halted {
             hold.halt();
+            window.vibrate([0.0; 2]);
             // The last picture stays; it is drawn again in case the window has changed.
             if !window.is_minimized() {
                 renderer.draw(&presenter.gpu, &list, presenter.size());
@@ -502,8 +515,17 @@ pub fn run(
             if let Some((seconds, by_press)) = hold.ended() {
                 crate::tell!("the picture before the level was there for {seconds:.2} s{}", if by_press { ", until a press" } else { "" });
             }
-            keys.iter().for_each(|key| input.press_key(*key));
-            let raw = pad.map(|(pad, _)| pad);
+            let mut raw = pad.map(|(pad, _)| pad);
+            // While the player is asked for a button, nobody else hears one.
+            if let Some(has_changed) = own_buttons.listen(&keys, raw.as_ref(), &mut layout) {
+                if has_changed {
+                    let lines = own_buttons::keep(&layout, settings);
+                    keeper.iter().for_each(|k| k.writer.settings(lines.clone()));
+                }
+                keys.clear();
+                raw = raw.map(|_| controls::RealPad::default());
+            }
+            keys.iter().for_each(|key| input.press_key(layout.key(*key)));
             // The game hears a key, so it is in the recorded play like any other.
             let asks = settings.pause_without_pad && pad_watch.presses(raw.is_some(), prompts.held().is_some(), game.is_played());
             if asks {
@@ -517,21 +539,37 @@ pub fn run(
                 if !game.can_pause() {
                     pad.release(controls::Part::Start);
                 }
-                controls::apply_pad(&mut input, &pad, &mut pad_memory, settings.pad_layout, settings.stick_rest, settings.stick_camera);
+                controls::apply_pad(&mut input, &pad, &mut pad_memory, &layout, settings.stick_rest, settings.stick_camera);
             }
             let mut own = Own { saves_after_level: settings.save_after_level && keeper.is_some(), ..Own::default() };
             if settings.own_settings_page || settings.continue_line || settings.pause_on_plates {
-                let rows = settings.own_settings_page.then(|| own_settings::rows(settings));
+                let inner = own_buttons.page();
+                let rows = settings.own_settings_page.then(|| match inner {
+                    Some(_) => own_buttons.rows(&layout, prompts.held().unwrap_or(Family::Xbox), key_name),
+                    None => own_settings::rows(settings),
+                });
                 let line = if game.can_continue() { MenuLine::Ready { begins: true } } else { MenuLine::Faint };
-                let menu = OwnMenu { rows: rows.as_deref(), continues: Some(line).filter(|_| settings.continue_line), on_plates: settings.pause_on_plates };
+                let menu = OwnMenu { rows: rows.as_deref(), inner, continues: Some(line).filter(|_| settings.continue_line), on_plates: settings.pause_on_plates };
                 let (wish, sounds) = game.hear_menu(&mut input, &menu);
                 own.continues = wish == Some(MenuWish::Continue);
                 own.leaves_map = wish == Some(MenuWish::LeaveMap);
+                if wish == Some(MenuWish::Outer) {
+                    own_buttons.close();
+                }
                 if let Some(MenuWish::Change { row, more }) = wish {
-                    own_settings::change(settings, row, more);
-                    voices.change_settings(settings);
-                    prompts.turn(settings.button_pictures);
-                    keeper.iter().for_each(|k| k.writer.settings(vec![own_settings::kept(settings, row)]));
+                    if own_buttons.take(row, &mut layout) {
+                        // A changed one is kept when the press comes; this is for the row that brings the usual ones back.
+                        let lines = own_buttons::keep(&layout, settings);
+                        keeper.iter().for_each(|k| k.writer.settings(lines.clone()));
+                    } else {
+                        own_settings::change(settings, row, more);
+                        if row == MenuRow::Vibration {
+                            sample = Some(Instant::now());
+                        }
+                        voices.change_settings(settings);
+                        prompts.turn(settings.button_pictures);
+                        keeper.iter().for_each(|k| k.writer.settings(vec![own_settings::kept(settings, row)]));
+                    }
                 }
                 voices.step(&sounds).iter().for_each(|problem| crate::tell!("sound: {problem:?}"));
                 let was_held = std::mem::replace(&mut is_held, game.is_held());
@@ -574,6 +612,7 @@ pub fn run(
             }
             let stepped = game.step(&cause);
             done.steps += 1;
+            told.note(game.felt(), prompts.is_pad_in_use() && settings.vibration.gain() > 0.0, settings.vibration.gain(), window.commands());
             done.game_ms += u64::from(step.milliseconds);
             if let Some(assets) = &stepped.assets {
                 let loading = Instant::now();
@@ -640,6 +679,10 @@ pub fn run(
             }
         }
 
+        let vibrates = prompts.is_pad_in_use() && !is_held;
+        sample = sample.filter(|since| since.elapsed() < SAMPLE);
+        let motors = if sample.is_some() { [1.0; 2] } else if vibrates { game.vibration() } else { [0.0; 2] };
+        window.vibrate(motors.map(|m| m * settings.vibration.gain()));
         let stepped = Instant::now();
         list.clear();
         if settings.own_screen_page {
@@ -650,7 +693,7 @@ pub fn run(
         list.loading = hold.share(begin.elapsed().as_secs_f64(), settings.loading_picture_seconds.0.into());
         let may_flash = settings.quick_loading_dark && settings.loading_picture_seconds.0 == 0;
         list.loading_darkness = dim.darkness(begin.elapsed().as_secs_f64(), may_flash && game.is_loading());
-        list.buttons = prompts.show(&presenter.gpu, &mut renderer, settings.pad_layout);
+        list.buttons = prompts.show(&presenter.gpu, &mut renderer, &layout);
         game.draw(if game.is_held() { 1.0 } else { turn.blend }, &mut list);
         renderer.draw(&presenter.gpu, &list, presenter.size());
         let drawn = Instant::now();
@@ -742,6 +785,8 @@ pub fn run(
         crate::tell!("the end of the play is not recorded: {why}");
     }
     done.seconds = begin.elapsed().as_secs_f64();
+    window.vibrate([0.0; 2]);
+    told.summary().iter().chain(&window.about_motors()).for_each(|line| crate::tell!("{line}"));
     output.stop();
     broken.map_or(Ok(done), |why| Err(format!("{CANNOT_GO_ON}: {why}")))
 }

@@ -1,11 +1,12 @@
 //! Pictures of the buttons that the player has in hand, for the texts of the game.
 
-use crate::buttons::{draw, Font};
-use crate::controls::{part_for, Axis, Control, RealPad};
+use crate::buttons::{draw, Font, ANY_KEY};
+use crate::scan::key_name;
+use crate::controls::{key, part_for, Axis, Control, Layout, RealPad};
 use crate::glyph::Family;
 use duck_render::GameRenderer;
 use duck_seam::{Assets, Texture};
-use duck_settings::{PadLayout, Settings};
+use duck_settings::Settings;
 use osp_engine::draw::{ButtonPicture, Buttons, TextureId};
 use osp_engine::effects::Wish;
 use retro_wgpu::Gpu;
@@ -21,14 +22,19 @@ enum Device {
     Pad(Family),
 }
 
+/// Steps: ten seconds. Who stands and waits for so long after a key has gone over to the keyboard.
+const STILL_IN_HAND: u32 = 600;
+
 pub struct Prompts {
     is_on: bool,
     device: Device,
     keys: Vec<u8>,
     pad: Hands,
+    /// For how many steps nothing of the pad has been held.
+    untouched: u32,
     font: Option<Font>,
     /// For which device and layout the pictures are that the renderer has.
-    shown: Option<(Device, PadLayout, Buttons)>,
+    shown: Option<([String; 4], Buttons)>,
 }
 
 /// What of a pad is held: each button, and whether each stick is more than half of its way from its rest.
@@ -52,16 +58,27 @@ impl Hands {
     }
 }
 
-fn name(device: Device, layout: PadLayout, wish: Wish) -> String {
+/// Letters have pictures of their own. Of a longer name the last word stands on the key: whether it is the left or the right one, nobody asks.
+fn key_picture(name: &str) -> String {
+    match name.as_bytes() {
+        [letter] if letter.is_ascii_uppercase() => format!("keyboard/{}", name.to_lowercase()),
+        _ => format!("{ANY_KEY}{}", name.split(' ').next_back().unwrap_or(name)),
+    }
+}
+
+fn name(device: Device, layout: &Layout, wish: Wish) -> String {
     let Device::Pad(family) = device else {
-        // The game has several keys for each, and these are the ones that its texts name.
-        let key = match wish {
-            Wish::Jump => "v",
-            Wish::Hit => "b",
-            Wish::Confirm => "enter",
-            Wish::Walk => "arrows",
+        let chosen = |what: u8, usual: &str| match layout.keys.first(what) {
+            Some(code) if code != what => key_picture(&key_name(code)),
+            // The game has several keys for each, and these are the ones that its texts name.
+            _ => format!("keyboard/{usual}"),
         };
-        return format!("keyboard/{key}");
+        return match wish {
+            Wish::Jump => chosen(key::JUMP, "v"),
+            Wish::Hit => chosen(key::HIT, "b"),
+            Wish::Confirm => "keyboard/enter".into(),
+            Wish::Walk => "keyboard/arrows".into(),
+        };
     };
     let control = match wish {
         // The game's button for jumping is its "ok", too.
@@ -75,7 +92,7 @@ fn name(device: Device, layout: PadLayout, wish: Wish) -> String {
 
 impl Prompts {
     pub fn new(settings: &Settings) -> Self {
-        Self { is_on: settings.button_pictures, device: Device::Keyboard, keys: vec![], pad: Hands::default(), font: None, shown: None }
+        Self { is_on: settings.button_pictures, device: Device::Keyboard, keys: vec![], pad: Hands::default(), untouched: STILL_IN_HAND, font: None, shown: None }
     }
 
     /// The player wants them, or does not want them any more.
@@ -92,6 +109,7 @@ impl Prompts {
         } else if let Some((_, family)) = pad.filter(|_| hands.is_new(&self.pad)) {
             self.device = Device::Pad(family);
         }
+        self.untouched = if hands == Hands::default() { self.untouched.saturating_add(1) } else { 0 };
         self.keys = keys.to_vec();
         self.pad = hands;
     }
@@ -99,6 +117,11 @@ impl Prompts {
     /// For pictures without a player: as if this was pressed last. `None`: a key.
     pub fn hold(&mut self, pad: Option<Family>) {
         self.device = pad.map_or(Device::Keyboard, Device::Pad);
+    }
+
+    /// Whether the pad may vibrate. A key pressed in between, by hand or by a program that makes keys of a pad's buttons, does not cut it off.
+    pub fn is_pad_in_use(&self) -> bool {
+        self.held().is_some() || self.untouched < STILL_IN_HAND
     }
 
     /// The pad whose buttons are shown, `None` for the keyboard.
@@ -123,17 +146,18 @@ impl Prompts {
     }
 
     /// Before each picture: what texts show in the place of the names of keys. Draws it anew when the player took another device.
-    pub fn show(&mut self, gpu: &Gpu, renderer: &mut GameRenderer, layout: PadLayout) -> Option<Buttons> {
+    pub fn show(&mut self, gpu: &Gpu, renderer: &mut GameRenderer, layout: &Layout) -> Option<Buttons> {
         self.show_with(layout, |id, picture| renderer.load(gpu, id, picture))
     }
 
     /// `None` if a picture is missing: then the texts name keys as before.
-    fn show_with(&mut self, layout: PadLayout, mut load: impl FnMut(TextureId, &Texture) -> Result<(), String>) -> Option<Buttons> {
+    fn show_with(&mut self, layout: &Layout, mut load: impl FnMut(TextureId, &Texture) -> Result<(), String>) -> Option<Buttons> {
         let font = self.font.as_ref().filter(|_| self.is_on)?;
-        if let Some((_, _, buttons)) = self.shown.filter(|s| (s.0, s.1) == (self.device, layout)) {
-            return Some(buttons);
+        let names = Wish::ALL.map(|wish| name(self.device, layout, wish));
+        if let Some((_, buttons)) = self.shown.as_ref().filter(|s| s.0 == names) {
+            return Some(*buttons);
         }
-        let pictures = Wish::ALL.map(|wish| draw(&name(self.device, layout, wish), font, HEIGHT));
+        let pictures = names.each_ref().map(|name| draw(name, font, HEIGHT));
         let pictures = pictures.into_iter().collect::<Option<Vec<Texture>>>()?;
         let mut all = [ButtonPicture { texture: TextureId(FIRST), width: 1.0 }; 4];
         for ((picture, place), number) in pictures.iter().zip(&mut all).zip(FIRST..) {
@@ -144,7 +168,7 @@ impl Prompts {
                 return None;
             }
         }
-        self.shown = Some((self.device, layout, Buttons(all)));
+        self.shown = Some((names, Buttons(all)));
         Some(Buttons(all))
     }
 }
@@ -153,10 +177,26 @@ impl Prompts {
 mod tests {
     use super::*;
     use crate::controls::Part;
-    use duck_settings::Preset;
+    use duck_settings::{PadLayout, Preset};
 
     fn modern() -> Prompts {
         Prompts::new(&Settings::new(Preset::Modern))
+    }
+
+    #[test]
+    fn a_key_in_between_does_not_cut_off_the_vibration() {
+        let mut prompts = modern();
+        let mut pad = RealPad::default();
+        assert!(!prompts.is_pad_in_use(), "a player with a keyboard");
+        pad.left = [30000, 0];
+        prompts.note(&[], Some((&pad, Family::Xbox)));
+        prompts.note(&[30], Some((&pad, Family::Xbox)));
+        assert!(prompts.held().is_none() && prompts.is_pad_in_use(), "the stick is still held");
+        pad.left = [0, 0];
+        (0..STILL_IN_HAND - 1).for_each(|_| prompts.note(&[], Some((&pad, Family::Xbox))));
+        assert!(prompts.is_pad_in_use());
+        prompts.note(&[], Some((&pad, Family::Xbox)));
+        assert!(!prompts.is_pad_in_use(), "it has been put down");
     }
 
     #[test]
@@ -187,7 +227,7 @@ mod tests {
 
     #[test]
     fn pictures_follow_the_layout() {
-        let of = |device, layout| Wish::ALL.map(|w| name(device, layout, w));
+        let of = |device, layout: PadLayout| Wish::ALL.map(|w| name(device, &Layout::from(layout), w));
         let pad = Device::Pad;
         assert_eq!(of(pad(Family::PlayStation), PadLayout::Modern), ["cross", "square", "cross", "left_stick"].map(|n| format!("playstation/{n}")));
         assert_eq!(of(pad(Family::Xbox), PadLayout::Original), ["b", "a", "b", "left_stick"].map(|n| format!("xbox/{n}")));
@@ -212,7 +252,7 @@ mod tests {
         let mut prompts = modern();
         let loads = |prompts: &mut Prompts| {
             let mut count = 0;
-            let shows = prompts.show_with(PadLayout::Modern, |_, _| { count += 1; Ok(()) });
+            let shows = prompts.show_with(&PadLayout::Modern.into(), |_, _| { count += 1; Ok(()) });
             (count, shows.is_some())
         };
         assert_eq!(loads(&mut prompts), (0, false), "no letters yet");
@@ -226,7 +266,7 @@ mod tests {
         prompts.hold(Some(Family::Xbox));
         assert_eq!([loads(&mut prompts), loads(&mut prompts)], [(4, true), (0, true)]);
         prompts.hold(None);
-        assert_eq!(prompts.show_with(PadLayout::Modern, |_, _| Err("no room".into())), None);
+        assert_eq!(prompts.show_with(&PadLayout::Modern.into(), |_, _| Err("no room".into())), None);
         assert_eq!(loads(&mut prompts), (0, false), "it does not try again before the next level");
     }
 
@@ -234,6 +274,6 @@ mod tests {
     fn original_has_no_pictures() {
         let mut original = Prompts::new(&Settings::new(Preset::Original));
         original.new_level(&level());
-        assert_eq!(original.show_with(PadLayout::Original, |_, _| panic!("loaded")), None);
+        assert_eq!(original.show_with(&PadLayout::Original.into(), |_, _| panic!("loaded")), None);
     }
 }

@@ -9,3 +9,4 @@ duck-formats = { path = "../duck-formats" }
 duck-seam = { path = "../duck-seam" }
 osp-engine = { path = "../osp-engine" }
 osp-image = { path = "../osp-image" }
+retro-pads = { path = "../retro-pads" }

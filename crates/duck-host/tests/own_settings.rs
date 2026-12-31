@@ -4,10 +4,12 @@
 use duck_game::between::Sources;
 use duck_game::journey::{first_passage, Journey, Start};
 use duck_game::level_start::read_from;
-use duck_host::controls::{apply_pad, PadMemory, Part, RealPad};
+use duck_host::controls::{apply_pad, key, Layout, PadMemory, Part, RealPad};
+use duck_host::glyph::Family;
+use duck_host::own_buttons::{keep, OwnButtons};
 use duck_host::own_settings;
 use duck_host::record::{Play, Recorder};
-use duck_seam::{Game, MenuLine, MenuWish, OwnMenu, StepCause, StepInput};
+use duck_seam::{Game, MenuLine, MenuRow, MenuValue, MenuWish, OwnMenu, StepCause, StepInput};
 use duck_settings::{Preset, Settings};
 use osp_engine::effects::OwnLine;
 use osp_engine::voice::VoiceReport;
@@ -41,6 +43,11 @@ enum To {
 struct Hand {
     journey: Journey,
     settings: Settings,
+    layout: Layout,
+    own_buttons: OwnButtons,
+    /// Pressed besides, by its place.
+    other_part: Option<Part>,
+    other_key: Option<u8>,
     recorder: Recorder<Vec<u8>>,
     by_pad: bool,
     continues: Option<MenuLine>,
@@ -49,6 +56,8 @@ struct Hand {
     worlds: Vec<Option<World>>,
     steps: usize,
     sounds: usize,
+    /// Lines for the player's file.
+    kept: usize,
     /// Of the last step, as the game got it.
     input: StepInput,
 }
@@ -66,7 +75,7 @@ impl Hand {
     fn in_the_menu(level: &str, language: u8, by_pad: bool, continues: Option<MenuLine>) -> Self {
         let recorder = Recorder::begin(vec![], &[("level", level.into())]).unwrap();
         let settings = Settings::new(Preset::Modern);
-        let mut hand = Self { journey: journey(level, language), settings, recorder, by_pad, continues, wishes: 0, right_stick: 0, worlds: vec![], steps: 0, sounds: 0, input: StepInput::default() };
+        let mut hand = Self { journey: journey(level, language), layout: settings.pad_layout.into(), own_buttons: OwnButtons::default(), other_part: None, other_key: None, settings, recorder, by_pad, continues, wishes: 0, right_stick: 0, worlds: vec![], steps: 0, sounds: 0, kept: 0, input: StepInput::default() };
         while hand.journey.level().is_none() {
             hand.step(None);
         }
@@ -84,8 +93,10 @@ impl Hand {
 
     fn step(&mut self, to: Option<To>) {
         let mut input = StepInput::default();
+        let mut keys: Vec<u8> = self.other_key.into_iter().collect();
+        let mut pad = RealPad::default();
+        self.other_part.iter().for_each(|part| pad.press(*part));
         if self.by_pad {
-            let mut pad = RealPad::default();
             pad.right = [self.right_stick, 0];
             match to {
                 None => {}
@@ -97,10 +108,8 @@ impl Hand {
                 Some(To::Back) => pad.press(Part::East),
                 Some(To::Escape) => pad.press(Part::Start),
             }
-            let s = &self.settings;
-            apply_pad(&mut input, &pad, &mut PadMemory::default(), s.pad_layout, s.stick_rest, s.stick_camera);
         } else if let Some(to) = to {
-            input.press_key(match to {
+            keys.push(match to {
                 To::Up => 200,
                 To::Down => 208,
                 To::Left => 203,
@@ -110,10 +119,23 @@ impl Hand {
                 To::Escape => 1,
             });
         }
-        let rows = own_settings::rows(&self.settings);
-        let (wish, sounds) = self.journey.hear_menu(&mut input, &OwnMenu { rows: Some(&rows), continues: self.continues, ..OwnMenu::default() });
+        let has_pad = self.by_pad || self.other_part.is_some();
+        if let Some(has_changed) = self.own_buttons.listen(&keys, has_pad.then_some(&pad), &mut self.layout) {
+            self.kept += if has_changed { keep(&self.layout, &mut self.settings).len() } else { 0 };
+            (keys, pad) = (vec![], RealPad::default());
+        }
+        keys.iter().for_each(|k| input.press_key(self.layout.key(*k)));
+        if has_pad {
+            let s = &self.settings;
+            apply_pad(&mut input, &pad, &mut PadMemory::default(), &self.layout, s.stick_rest, s.stick_camera);
+        }
+        let inner = self.own_buttons.page();
+        let rows = if inner.is_some() { self.own_buttons.rows(&self.layout, Family::Xbox, |k| format!("K{k}")) } else { own_settings::rows(&self.settings) };
+        let (wish, sounds) = self.journey.hear_menu(&mut input, &OwnMenu { rows: Some(&rows), inner, continues: self.continues, ..OwnMenu::default() });
         self.sounds += sounds.len();
         match wish {
+            Some(MenuWish::Outer) => self.own_buttons.close(),
+            Some(MenuWish::Change { row, .. }) if self.own_buttons.take(row, &mut self.layout) => {}
             Some(MenuWish::Change { row, more }) => own_settings::change(&mut self.settings, row, more),
             Some(MenuWish::LeaveMap) => unreachable!("not in this menu"),
             Some(MenuWish::Continue) => self.wishes += 1,
@@ -200,7 +222,7 @@ fn the_page_is_steered_like_the_games_own() {
         (0..150).for_each(|_| hand.step(Some(To::Left)));
         hand.is_at("SPEECH ( 0% )", "LANGUAGE");
         hand.press(To::Up);
-        for _ in 0..9 {
+        for _ in 0..10 {
             hand.press(To::Down);
         }
         hand.is_at("MENU ON THE PLATES ( ON )", "LANGUAGE");
@@ -280,7 +302,7 @@ fn the_page_fits_in_every_language() {
         (0..4).for_each(|_| hand.press(To::Down));
         let more = hand.ours().1.expect("our line");
         hand.press(To::Take);
-        for _ in 0..own_settings::rows(&hand.settings).len() {
+        let fits = |hand: &Hand| {
             let level = hand.journey.level().unwrap();
             let effects = &level.stage().world().effects;
             for OwnLine { line, text, .. } in level.own_lines() {
@@ -293,10 +315,88 @@ fn the_page_fits_in_every_language() {
                     assert!(effects.alphabets[usize::from(shape - 0x20)].is_some(), "{language}: no letter {}", char::from(*byte));
                 }
             }
+        };
+        let count = own_settings::rows(&hand.settings).len();
+        for i in 0..count {
+            fits(&hand);
+            // The last two lead to pages of their own.
+            if i + 2 >= count {
+                hand.press(To::Take);
+                assert!(hand.own_buttons.page().is_some(), "{language}: {:?}", hand.ours());
+                for _ in 0..hand.own_buttons.rows(&hand.layout, Family::PlayStation, |_| "L SHIFT".into()).len() {
+                    fits(&hand);
+                    hand.press(To::Down);
+                }
+                hand.press(To::Back);
+            }
             hand.press(To::Down);
         }
         println!("{language}: {more} {:?}", hand.ours().0);
     }
+}
+
+/// The player chooses a button and a key by pressing them, and goes on with them.
+#[test]
+#[ignore = "needs the disc"]
+fn buttons_and_keys_are_chosen_by_pressing_them() {
+    let mut hand = Hand::new("trail", 0, true);
+    (0..4).for_each(|_| hand.press(To::Down));
+    hand.press(To::Take);
+    while !hand.ours().1.is_some_and(|l| l.starts_with("BUTTONS")) {
+        hand.press(To::Down);
+    }
+    hand.press(To::Take);
+    hand.is_at("JUMP ( A )", "LANGUAGE");
+    // Taken with A, and answered with Y.
+    hand.press(To::Take);
+    hand.is_at("JUMP ( ? )", "LANGUAGE");
+    hand.other_part = Some(Part::North);
+    hand.wait(6);
+    hand.is_at("JUMP ( Y )", "LANGUAGE");
+    hand.other_part = None;
+    hand.wait(40);
+    assert_eq!((hand.kept, hand.layout.pad.first(duck_host::controls::Control::Button(2))), (1, Some(Part::North)));
+    // The usual one still takes a line. A trigger and the button for hitting change places.
+    hand.press(To::Down);
+    hand.press(To::Take);
+    hand.other_part = Some(Part::Back);
+    hand.wait(6);
+    hand.other_part = None;
+    hand.wait(40);
+    hand.is_at("HIT, TALK ( VIEW )", "LANGUAGE");
+    hand.press(To::Back);
+    hand.is_at("BUTTONS ( ... )", "LANGUAGE");
+    assert_eq!(hand.own_buttons.page(), None);
+
+    // The keys, on the keyboard.
+    hand.by_pad = false;
+    hand.press(To::Down);
+    hand.press(To::Take);
+    hand.is_at("UP ( K200 )", "LANGUAGE");
+    hand.press(To::Take);
+    hand.other_key = Some(17);
+    hand.wait(6);
+    hand.other_key = None;
+    hand.wait(40);
+    hand.is_at("UP ( K17 )", "LANGUAGE");
+    hand.press(To::Down);
+    // The new key moves the cursor as the old one does.
+    hand.other_key = Some(17);
+    hand.wait(6);
+    assert!(hand.input == StepInput::default(), "the game hears nothing of our page");
+    hand.other_key = None;
+    hand.wait(40);
+    hand.is_at("UP ( K17 )", "LANGUAGE");
+    // As at first.
+    (0..8).for_each(|_| hand.press(To::Down));
+    hand.is_at("AS AT FIRST ( ... )", "LANGUAGE");
+    hand.press(To::Take);
+    assert!(hand.layout.keys.is_usual() && !hand.layout.pad.is_usual());
+    // Escape leaves this page, then the other one, then the game's.
+    hand.press(To::Escape);
+    hand.is_at("KEYS ( ... )", "LANGUAGE");
+    assert!(own_settings::rows(&hand.settings).contains(&(MenuRow::Keys, MenuValue::Leads)) && hand.layout.key(key::JUMP) == key::JUMP);
+    hand.again("trail", 0);
 }
 
 /// The page has room for seven; with more the list goes along with the cursor.

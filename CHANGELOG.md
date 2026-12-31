@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- **Modern:** the controller vibrates: when Donald is hit, loses a try or steams with rage; when a blow of his lands, on anybody and each time, when something throws him up, such as somebody's head or a trampoline, or he comes down from high up; when something bursts or breaks near him; and in the chases, the more the nearer the pursuer is. The console games of that time gave the idea and some of the strengths. How strongly, or not at all: OPTIONS, MORE, VIBRATION. The controller shows the strength as you choose it.
+- **Modern:** choose your own buttons and keys: OPTIONS, MORE, BUTTONS or KEYS. Take a line and press what it shall be. The pictures of buttons in the texts follow.
+- Repaired, **Modern:** the shadow under some moving things, such as the conveyor belts on the roofs, blinked. It stays now.
+- Repaired, **Modern:** the shoulder buttons turn the camera, as the README has said since 0.1.0. They did nothing. In Original no button turns it, and the README does not say so any more.
+
 ## 0.1.2
 
 - **Modern:** where you can talk to somebody or use something, such as a plate or a machine, Donald thinks of the button for it, in the bubble in which he dreams of Daisy. It can be turned off under OPTIONS, MORE, BUTTON HINTS.

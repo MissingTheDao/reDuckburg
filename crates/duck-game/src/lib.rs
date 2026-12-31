@@ -21,6 +21,7 @@ pub mod prompts;
 pub mod recorded_start;
 pub mod saves;
 pub mod screen_page;
+pub mod shocks;
 pub mod sounds;
 pub mod stage;
 pub mod textures;

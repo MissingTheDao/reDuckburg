@@ -429,6 +429,19 @@ impl Visit {
 }
 
 impl Game for Visit {
+    /// Only a journey knows.
+    fn is_in_hand(&self) -> bool {
+        true
+    }
+
+    fn vibration(&self) -> [f32; 2] {
+        [0.0; 2]
+    }
+
+    fn felt(&self) -> Vec<duck_seam::Felt> {
+        vec![]
+    }
+
     fn step(&mut self, cause: &StepCause) -> Stepped {
         self.before = self.now;
         self.period = cause.picture;

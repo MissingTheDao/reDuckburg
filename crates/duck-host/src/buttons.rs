@@ -176,6 +176,9 @@ impl Shape<'_> {
 }
 
 /// The lines of a picture by its name, `family/button`.
+/// Before the text of a key, in the place of the name of a picture.
+pub const ANY_KEY: &str = "key/";
+
 fn lines(name: &str) -> Option<Vec<&'static str>> {
     let mut all = SHAPES.lines().skip_while(|l| *l != name);
     all.next()?;
@@ -184,9 +187,12 @@ fn lines(name: &str) -> Option<Vec<&'static str>> {
 
 /// Draws a picture that is `height` pixels high. `None` if there is no such picture, or a letter of it is missing.
 pub fn draw(name: &str, font: &Font, height: u32) -> Option<Texture> {
+    // A name of a key that has no shapes of its own.
+    let any = name.strip_prefix(ANY_KEY).map(|text| [format!("key {text} 28 22"), format!("-text {text} M 29.5 28")]);
     let mut wide = HIGH;
     let mut shapes: Vec<(bool, Shape)> = vec![];
-    for line in lines(name)? {
+    let lines = any.as_ref().map_or_else(|| lines(name), |any| Some(any.iter().map(String::as_str).collect()))?;
+    for line in lines {
         let words: Vec<&str> = line.split_whitespace().collect();
         let numbers = |from: usize| words[from..].iter().map(|w| w.parse().ok()).collect::<Option<Vec<f32>>>();
         match words[0] {

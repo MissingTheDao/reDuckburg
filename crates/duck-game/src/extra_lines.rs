@@ -114,6 +114,7 @@ pub struct ExtraLines {
     repeat: Repeat,
     /// As the host said it last.
     menu: Known,
+    inner: Inner,
     /// The page of the game that was there at the last step.
     open: Option<Extra>,
     /// The page has just opened, and nobody knows yet where its cursor stands.
@@ -136,6 +137,28 @@ impl Repeat {
             _ if new.right || new.takes || again && now.right => Some(true),
             _ if new.left || again => Some(false),
             _ => None,
+        }
+    }
+}
+
+/// Where the cursor stood on the page before the player went to one behind a row of it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Inner {
+    page: Option<MenuRow>,
+    outer: (usize, usize),
+}
+
+impl Inner {
+    /// The host may show other rows now. Gives the row of the cursor and the first one that is shown.
+    fn follow(&mut self, page: Option<MenuRow>, (row, top): (usize, usize), count: usize) -> (usize, usize) {
+        let was = std::mem::replace(&mut self.page, page);
+        match (was, page) {
+            (None, Some(_)) => {
+                self.outer = (row, top);
+                (0, 0)
+            }
+            (Some(_), None) => self.outer,
+            _ => (row.min(count - 1), top),
         }
     }
 }
@@ -206,6 +229,10 @@ impl ExtraLines {
         }
         self.open = page.as_ref().map(|p| p.extra);
         let count = self.menu.rows.len();
+        if let At::Page { row, top } = self.at {
+            let (row, top) = self.inner.follow(menu.inner, (row, top), count);
+            self.at = At::Page { row, top };
+        }
         let mut heard = Heard::default();
         match (self.at, page) {
             (At::Game, Some(page)) if page.is_near(world, &self.menu) => {
@@ -232,6 +259,7 @@ impl ExtraLines {
                 }
                 _ => {}
             },
+            (At::Page { .. }, Some(_)) if (new.back || new.escape) && menu.inner.is_some() => heard.wish = Some(MenuWish::Outer),
             (At::Page { .. }, Some(_)) if new.back || new.escape => self.at = At::Line(Extra::More),
             (At::Page { row, top }, Some(_)) => {
                 let to = (row + usize::from(new.down)).min(count - 1).saturating_sub(usize::from(new.up));
@@ -239,6 +267,11 @@ impl ExtraLines {
                 heard.moved = to != row;
                 heard.wish = self.repeat.change(now, new, to != row).map(|more| MenuWish::Change { row: self.menu.rows[to].0, more });
             }
+        }
+        // Whatever closed the menu closed that page, too.
+        if menu.inner.is_some() && !matches!(self.at, At::Page { .. }) {
+            self.inner.page = None;
+            heard.wish = Some(MenuWish::Outer);
         }
         if was == At::Game && self.at == At::Game {
             self.hidden = self.hidden.also_in(&all);
@@ -258,7 +291,7 @@ impl ExtraLines {
         let gone = page.lines.iter().map(|i| (*i, Exchanged { text: vec![], part: 1.0, letters_before: 0 })).collect();
         let of_the_game: Vec<&Line> = page.lines.iter().map(|i| &world.effects.lines[*i]).collect();
         if let (At::Page { row, top }, Extra::More) = (self.at, page.extra) {
-            return Some((gone, own_page(words, words.more, &self.menu.rows, row, top, of_the_game[0])));
+            return Some((gone, own_page(words, self.inner.page.map_or(words.more, |page| words.row(page)), &self.menu.rows, row, top, of_the_game[0])));
         }
         // The page may have opened in the last step.
         let is_ours = self.at == At::Line(page.extra) || self.begins(&page, world);
@@ -321,6 +354,9 @@ fn value(words: &words::Words, row: MenuRow, value: MenuValue) -> String {
     match value {
         MenuValue::Percent(n) => format!("{n}%"),
         MenuValue::Seconds(0) => words.off.into(),
+        MenuValue::Leads => "...".into(),
+        MenuValue::Named(name) => name.text(),
+        MenuValue::Asks => "?".into(),
         MenuValue::Seconds(n) => format!("{n} S"),
         MenuValue::Is(on) if row == MenuRow::SofterMusic => if on { words.softer } else { words.as_loud }.into(),
         MenuValue::Is(on) => if on { words.on } else { words.off }.into(),
@@ -348,7 +384,8 @@ fn own_page(words: &words::Words, title: &str, rows: &[(MenuRow, MenuValue)], ro
     let longest = most(&mut rows.iter().map(|r| width(words.row(r.0))));
     // Two pictures of buttons need about as much room as three letters.
     let with_pictures = width(&format!("( {} ) ", words.on)) + 3.0;
-    let widest = most(&mut words.values().into_iter().map(|v| width(&format!("( {v} )"))).chain([with_pictures]));
+    let names = rows.iter().filter(|r| matches!(r.1, MenuValue::Named(_))).map(|r| value(words, r.0, r.1));
+    let widest = most(&mut words.values().map(String::from).into_iter().chain(names).map(|v| width(&format!("( {v} )"))).chain([with_pictures]));
     let part = ((RIGHT - LEFT) / ((longest + 1.0 + widest) * like.letter_width())).min(0.8);
     let letter = like.letter_width() * part;
     let mut all = vec![OwnLine { line: at(like.place[0], TITLE, 1.0), text: centered(title), places: vec![] }];

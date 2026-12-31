@@ -201,35 +201,47 @@ fn darker_near(distance: f32, all: f32, none: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How far the farthest point lies from the middle of all. The ball above lies around a box along the axes of the camera: it grows and shrinks while that
+/// turns, and with it a conveyor belt went over the limit and back 30 times a second.
+fn size<'a>(points: impl Iterator<Item = &'a Corner> + Clone) -> f32 {
+    let (sum, count) = points.clone().fold(([0.0f32; 3], 0.0f32), |(sum, count), p| ([0, 1, 2].map(|i| sum[i] + p.seen[i]), count + 1.0));
+    let middle = sum.map(|s| s / count.max(1.0));
+    points.map(|p| from(middle, p.seen)).map(|v| dot(v, v)).fold(0.0, f32::max).sqrt()
+}
+
 /// `runs` says which corners belong to which item of the view.
 pub fn build(list: &DrawList, view: usize, corners: &[Corner], runs: &[Run]) -> Shadows {
     /// From the first of these distances on shadows grow fainter, and at the second there are none.
     const FAR: [f32; 2] = [45.0, 65.0];
-    /// Something that others stand on throws a shadow up to this size: flying logs and small platforms.
-    const LARGEST_GROUND: f32 = 4.0;
+    /// Something that others stand on throws a shadow up to the first of these sizes, see [`size`], and from the second on none: flying logs, small
+    /// platforms and conveyor belts do. Over all recorded plays nothing has a size between them, so that only what grows can grow fainter.
+    const LARGEST_GROUND: [f32; 2] = [4.55, 4.75];
     let items = &list.views[view].items;
     let camera = &list.views[view].camera;
-    let mut near: Vec<(f32, &FigureShadow, Ball)> = list
+    let mut near: Vec<(f32, &FigureShadow, Ball, f32)> = list
         .figure_shadows
         .iter()
         .filter(|f| f.view == view)
         .filter_map(|f| {
             let ball = Ball::around(f.items.clone().flat_map(|i| &corners[runs[i].clone()]))?;
             // Pillars and long bridges move, too, but are part of the scenery: shadows fall on them. Theirs would be as large as the picture.
-            if ball.radius > LARGEST_GROUND && items[f.items.clone()].iter().any(|i| i.takes_shadows) {
+            let is_ground = items[f.items.clone()].iter().any(|i| i.takes_shadows);
+            let points = f.items.clone().flat_map(|i| &corners[runs[i].clone()]);
+            let share = if is_ground { darker_near(size(points), LARGEST_GROUND[0], LARGEST_GROUND[1]) } else { 1.0 };
+            if share == 0.0 {
                 return None;
             }
             let distance = dot(ball.middle, ball.middle).sqrt();
             // Behind the eye by more than a shadow is long.
-            (distance < FAR[1] && ball.middle[2] > -REACH).then_some((distance, f, ball))
+            (distance < FAR[1] && ball.middle[2] > -REACH).then_some((distance, f, ball, share))
         })
         .collect();
     // Who has no room any more does not go out at once: the last ones are faint already. And who has just come and is still faint
     // counts as farther away, so that nobody is pushed out at once.
-    let place_in_line = |(distance, figure, _): &(f32, &FigureShadow, Ball)| distance / figure.dark.max(f32::EPSILON);
+    let place_in_line = |(distance, figure, ..): &(f32, &FigureShadow, Ball, f32)| distance / figure.dark.max(f32::EPSILON);
     near.sort_by(|a, b| place_in_line(a).total_cmp(&place_in_line(b)));
     // The main figure has the finest small picture, whoever is nearer.
-    if let Some(main) = near.iter().position(|(_, figure, _)| figure.is_main) {
+    if let Some(main) = near.iter().position(|(_, figure, ..)| figure.is_main) {
         near[..=main].rotate_right(1);
     }
     let end = near.get(MOST).map_or(f32::INFINITY, place_in_line);
@@ -239,8 +251,8 @@ pub fn build(list: &DrawList, view: usize, corners: &[Corner], runs: &[Run]) -> 
     let mut grounds: Vec<Option<Option<Ball>>> = vec![None; items.len()];
     for nearest in near.into_iter().take(MOST) {
         let in_line = if end.is_finite() { darker_near(place_in_line(&nearest), 0.8 * end, end) } else { 1.0 };
-        let (distance, figure, ball) = nearest;
-        let lit = Lit::new(ball, unit(turned(camera, figure.to_light)), figure.dark * darker_near(distance, FAR[0], FAR[1]) * in_line);
+        let (distance, figure, ball, share) = nearest;
+        let lit = Lit::new(ball, unit(turned(camera, figure.to_light)), figure.dark * share * darker_near(distance, FAR[0], FAR[1]) * in_line);
         if lit.dark < 0.01 {
             continue;
         }
@@ -481,6 +493,23 @@ mod tests {
             frame_of(&l, &SHAPE).shadows.map_or(0, |s| s.figures.len())
         };
         assert_eq!([throws(2.0), throws(5.0)], [1, 0]);
+    }
+
+    #[test]
+    fn whether_a_platform_throws_one_does_not_hang_on_how_the_camera_is_turned() {
+        // As large as a conveyor belt, whose shadow blinked.
+        let dark = |turned: f32| {
+            let (sin, cos) = turned.sin_cos();
+            let mut l = list();
+            l.takes_shadows = true;
+            let corner = |x: f32, z: f32| Vertex { pos: [cos * x - sin * z, 0.0, 12.0 + sin * x + cos * z], uv: [0.0; 2], color: Rgba8::WHITE };
+            let corners = [corner(-3.6, -1.6), corner(3.6, -1.6), corner(3.6, 1.6), corner(-3.6, 1.6)];
+            l.push(Space::World { object_to_world: IDENTITY }, Material::default(), &corners, &[[0, 1, 2], [0, 2, 3]]);
+            l.figure_shadows.push(FigureShadow { view: 0, items: 0..1, to_light: [0.0, -1.0, 0.0], dark: 0.5, is_main: false });
+            square(&mut l, [0.0, 2.0, 12.0], 9.0, true);
+            frame_of(&l, &SHAPE).shadows.map_or(0.0, |s| s.figures[0][11])
+        };
+        assert!((0..40).all(|i| dark(i as f32 * 0.04) == 0.5));
     }
 
     #[test]

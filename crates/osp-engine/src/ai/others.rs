@@ -1,5 +1,6 @@
 //! What actors do to each other: hits, carrying, counting their energy, and holding a figure still.
 
+use super::mind::What;
 use super::*;
 use crate::dynamics::Body;
 use crate::math::Vec3;
@@ -73,6 +74,9 @@ impl Machine<'_> {
                 } else {
                     (None, at)
                 };
+                if self.world.play.hero.is_some_and(|hero| self.world.actor_id(hero) == target) {
+                    self.note(What::Hits);
+                }
                 if let Some(zones) = self.world.actors[target.index()].zones.as_mut() {
                     zones.take_hit(rank as u8, what, way);
                 }
