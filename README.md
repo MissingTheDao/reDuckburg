@@ -98,7 +98,9 @@ again step by step. It also contains your saved games with their names, and the 
 
 ## Testers wanted
 
-We can only try this on a few computers. If you have an NVIDIA card, Windows 10, a Steam Deck or a controller we don't know, tell us how it runs: [open an issue](https://github.com/MissingTheDao/reDuckburg/issues) with your system, graphics card, controller and the newest log. "Everything works" helps us too. The log can contain folder names with your user name, so please have a look at it first.
+**What we wish for most: somebody who plays with a real controller on Windows.** We could only try that with a simulated one. Do the buttons, both sticks and the vibration do what they should, and does the game sound right?
+
+We also have no NVIDIA card, no Windows 10 and no Steam Deck. If you have one of these, or a controller we don't know, tell us how it runs: [open an issue](https://github.com/MissingTheDao/reDuckburg/issues) with your system, graphics card, controller and the newest log. "Everything works" helps us too. The log can contain folder names with your user name, so please have a look at it first.
 
 ## How it was made
 
